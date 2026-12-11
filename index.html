@@ -8731,6 +8731,14 @@ async function copySingleOrder(id) {
   // النسخ التلقائي للحافظة بلحظة الضغط مباشرة، وأي تأخير (حتى لو كتابة بقاعدة البيانات
   // تسبقها) يخلي النسخ يفشل بصمت. نشغّلها بالتوازي، لا نستنى نتيجتها قبل تحديث الحالة.
   const copyPromise = robustCopy(buildOrderBlock(o));
+  // طلبات توصيل المكتبة: النسخ لا يغيّر الحالة — تتحول إلى "قيد التنفيذ" فقط عندما يضغط موظف الإدخال
+  // "تم التسجيل" في برنامج الموظفين بعد إدخالها في برنامج التوصيل (أو يدوياً من زر تغيير الحالة هنا)
+  if (!o.processingAt && o.fulfillment !== 'teacher') {
+    if (o.seenByStaff !== true) await db.collection('orders').doc(id).update({ seenByStaff: true }).catch(e => console.error(e));
+    refreshBellBadge();
+    await copyPromise;
+    return;
+  }
   // تحديث الحالة مستقل تماماً عن نجاح/فشل النسخ — يصير مضمون 100% بأي الأحوال
   if (!o.processingAt) {
     const update = { status:'processing', processingAt: Date.now(), seenByStaff: true };
@@ -9082,6 +9090,8 @@ document.getElementById('copyAllOrdersBtn').onclick = async () => {
   try {
     await Promise.all(notCopiedDocs.map(d => {
       const o = d.data();
+      // طلبات توصيل المكتبة: النسخ لا يغيّر حالتها — تتحول عند "تم التسجيل" في برنامج الموظفين
+      if (o.fulfillment !== 'teacher') return o.seenByStaff === true ? null : db.collection('orders').doc(d.id).update({ seenByStaff: true });
       const update = { status: 'processing', processingAt: now, seenByStaff: true };
       if (o.fulfillment !== 'teacher' && !o.deliveringThresholdAt) update.deliveringThresholdAt = computeDeliveringThresholdAt(o.createdAt);
       return db.collection('orders').doc(d.id).update(update);
@@ -9093,7 +9103,7 @@ document.getElementById('copyAllOrdersBtn').onclick = async () => {
   refreshBellBadge();
   const btn = document.getElementById('copyAllOrdersBtn');
   const original = btn.textContent;
-  btn.textContent = '✅ تم النسخ — الحالة تتحدّث تلقائياً للزبون';
+  btn.textContent = '✅ تم النسخ';
   setTimeout(() => { btn.textContent = original; }, 2500);
   loadOrdersAdmin();
   await copyPromise;

@@ -6317,7 +6317,8 @@ function khSanitizeSchedule(v) {
     cutoffHour: int(v.cutoffHour, 0, 23, DEFAULT_DELIVERY_SCHEDULE.cutoffHour),
     cutoffMinute: int(v.cutoffMinute, 0, 59, 0),
     daysBefore: int(v.daysBefore, 0, 30, DEFAULT_DELIVERY_SCHEDULE.daysBefore),
-    daysAfter: int(v.daysAfter, 0, 30, DEFAULT_DELIVERY_SCHEDULE.daysAfter)
+    daysAfter: int(v.daysAfter, 0, 30, DEFAULT_DELIVERY_SCHEDULE.daysAfter),
+    pressResetAt: Number(v.pressResetAt) || 0 // وقت آخر «تصفير» من برنامج موظفي المطبعة
   };
 }
 let DELIVERY_SCHEDULE = (() => {
@@ -6380,7 +6381,10 @@ function khRenderSchedUI() {
   const dayName = d => AR_WEEKDAYS[d.getDay()];
   const dmy = d => `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
   const same = d => d.toDateString() === today.toDateString() ? ' (نفس اليوم)' : '';
-  document.getElementById('schedPreview').innerHTML =
+  const pr = DELIVERY_SCHEDULE && DELIVERY_SCHEDULE.pressResetAt;
+  const prNote = pr && new Date(pr).toDateString() === today.toDateString()
+    ? `<div style="margin-top:8px;color:#b45309;font-weight:bold;">🔄 تم «التصفير» في المطبعة اليوم الساعة ${khFormatCutoff(new Date(pr).getHours(), new Date(pr).getMinutes())} — أي حجز بعده يتأخر يوماً</div>` : '';
+  document.getElementById('schedPreview').innerHTML = prNote +
     `<div>👀 <b>مثال:</b> زبون حجز اليوم ${dayName(today)} الساعة ${khFormatCutoff(beforeT.getHours(), beforeT.getMinutes())}<br>← يطلع له: <b>يوصلك يوم ${dayName(d1)} ${dmy(d1)}${same(d1)}</b></div>` +
     `<div>زبون حجز اليوم ${dayName(today)} الساعة ${khFormatCutoff(afterT.getHours(), afterT.getMinutes())}<br>← يطلع له: <b>يوصلك يوم ${dayName(d2)} ${dmy(d2)}${same(d2)}</b></div>`;
 }
@@ -6398,7 +6402,7 @@ async function khSaveDeliverySchedule() {
   btn.disabled = true;
   try {
     const v = khSanitizeSchedule(khSchedDraft);
-    await db.collection('settings').doc('deliverySchedule').set({ ...v, updatedAt: Date.now(), updatedBy: (typeof currentStaffName !== 'undefined' && currentStaffName) || 'المشرف' });
+    await db.collection('settings').doc('deliverySchedule').set({ ...v, pressResetAt: (DELIVERY_SCHEDULE && DELIVERY_SCHEDULE.pressResetAt) || 0, updatedAt: Date.now(), updatedBy: (typeof currentStaffName !== 'undefined' && currentStaffName) || 'المشرف' });
     DELIVERY_SCHEDULE = v;
     try { localStorage.setItem('kawthar_delivery_schedule', JSON.stringify(v)); } catch (e) {}
     setMsg('schedMsg', `✅ تم الحفظ — آخر حجز ${khFormatCutoff(v.cutoffHour, v.cutoffMinute)}: قبلها ${v.daysBefore === 0 ? 'نفس اليوم' : v.daysBefore + ' ' + khSchedDaysLabel(v.daysBefore)}، وبعدها ${v.daysAfter === 0 ? 'نفس اليوم' : v.daysAfter + ' ' + khSchedDaysLabel(v.daysAfter)}. ينطبق على الطلبات الجديدة.`, true);
@@ -6425,7 +6429,10 @@ function computeDeliveringThresholdAt(createdAt, scheduleOverride) {
   const orderDayStart = new Date(orderDate.getFullYear(), orderDate.getMonth(), orderDate.getDate());
   const minutes = orderDate.getHours() * 60 + orderDate.getMinutes();
   const bookedBeforeCutoff = minutes < (sch.cutoffHour * 60 + sch.cutoffMinute);
-  const days = bookedBeforeCutoff ? sch.daysBefore : sch.daysAfter;
+  let days = bookedBeforeCutoff ? sch.daysBefore : sch.daysAfter;
+  // بعد «التصفير» في برنامج موظفي المطبعة: أي حجز بنفس اليوم بعد التصفير يتأخر يوماً عن حجوزات ما قبل التصفير
+  if (sch.pressResetAt && createdAt >= sch.pressResetAt && new Date(sch.pressResetAt).toDateString() === orderDate.toDateString())
+    days = Math.max(days, (sch.daysBefore || 0) + 1);
   if (days <= 0) return Math.max(orderDate.getTime(), new Date(orderDayStart).setHours(8, 0, 0, 0)); // نفس اليوم
   const threshold = new Date(orderDayStart);
   threshold.setDate(threshold.getDate() + days);
@@ -6456,7 +6463,7 @@ function buildOrderBlock(o) {
   const notebooks = o.items.filter(it => it.bookId && it.bookId.startsWith('nb_'));
   const booklets = o.items.filter(it => !it.bookId || (!it.bookId.startsWith('pkg_') && !it.bookId.startsWith('subj_') && !it.bookId.startsWith('nb_')));
 
-  const lines = ['📚 مكتبة الكوثر', '————————————————', `👤 ${o.studentName}`, ''];
+  const lines = ['📚 مكتبة الكوثر' + (o.pressCode ? ` — رقم الطلب ${o.pressCode}` : ''), '————————————————', `👤 ${o.studentName}`, ''];
 
   if (packages.length) {
     packages.forEach(it => lines.push(`📦 ${it.qty} × ${it.title} — ${(it.price*it.qty).toLocaleString()} د.ع`));
@@ -8539,10 +8546,12 @@ async function khWaSearch() {
   const box = document.getElementById('waSearchResult');
   let code = toEnglishDigits(document.getElementById('waSearchCode').value.trim()).toUpperCase().replace(/\s+/g, '');
   if (!code) { box.innerHTML = ''; return; }
+  const pressQ = /^\d{5}$/.test(code) ? code : null;
   if (/^\d{5}$/.test(code)) code = 'K' + code;
   box.innerHTML = '<p class="loader">جاري البحث...</p>';
   try {
-    const snap = await db.collection('orders').where('waCode', '==', code).limit(5).get();
+    let snap = await db.collection('orders').where('waCode', '==', code).limit(5).get();
+    if (snap.empty && pressQ) snap = await db.collection('orders').where('pressCode', '==', pressQ).limit(5).get(); // رقم الطلب من برنامج الموظفين
     if (snap.empty) { box.innerHTML = '<p style="color:#b91c1c;">ما لگينا طلب بهذا الكود.</p>'; return; }
     box.innerHTML = snap.docs.map(d => renderOrderCard(d.id, d.data(), 0)).join('');
   } catch (e) { console.error(e); box.innerHTML = '<p style="color:#b91c1c;">تعذّر البحث: ' + (e.message || '') + '</p>'; }
@@ -8609,7 +8618,7 @@ function renderOrderCard(id, o, unreadCount, mode) {
       <div style="margin-bottom:6px;${textColor}">
         ${isNew ? '<span style="background:#dc2626;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">🆕 جديد</span> ' : ''}
         ${o.customerId ? `<span style="background:#0e6fa8;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">🪪 رقم الزبون: ${o.customerId}</span> ` : ''}
-        ${o.waVerified ? `<span class="kh-wa-badge">✅ مؤكَّد واتساب</span> ` : (o.waCode ? `<span class="kh-wa-pending">🔑 ${o.waCode}</span> ` : '')}
+        ${o.pressCode ? `<span style="display:inline-block;background:#0f766e;color:#fff;border-radius:8px;padding:2px 10px;font-weight:700;letter-spacing:2px;font-family:monospace;font-size:15px;margin-bottom:4px" dir="ltr">رقم ${o.pressCode}</span> ` : ''}${o.waVerified ? `<span class="kh-wa-badge">✅ مؤكَّد واتساب</span> ` : (o.waCode ? `<span class="kh-wa-pending">🔑 ${o.waCode}</span> ` : '')}
         ${o.status === 'cancelled' ? '<span style="background:#000;color:#fff;border:1px solid #fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">❌ ملغى</span> ' : ''}
         ${unreadCount > 0 ? `<span style="background:#ec4899;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">💬 طلب تعديل (${unreadCount})</span> ` : ''}
         <span style="color:${o.status==='cancelled'?'#d1d5db':'#8a90a3'};font-size:12px;">🕒 ${formatOrderTime(o.createdAt)}</span><br>

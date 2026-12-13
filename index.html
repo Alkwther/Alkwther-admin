@@ -6520,6 +6520,18 @@ async function robustCopy(text) {
 
 let currentOrdersTab = 'new';
 
+
+// ===== توفير القراءات: مستمع واحد لكل الطلبات بالجلسة، وكل الشاشات تقرأ منه بدل ما تقرأ كل الطلبات من جديد كل مرة =====
+let __ordLive = null;
+function allOrdersLive() {
+  if (__ordLive) return __ordLive.ready;
+  let ok, bad; const ready = new Promise((a, b) => { ok = a; bad = b; });
+  __ordLive = { snap: null, ready };
+  db.collection('orders').onSnapshot(snap => { if (__ordLive) __ordLive.snap = snap; ok(snap); },
+    err => { console.error(err); __ordLive = null; bad(err); });
+  return ready;
+}
+async function getAllOrders() { const snap = await allOrdersLive(); return (__ordLive && __ordLive.snap) || snap; }
 let ordersAdminUnsubscribe = null;
 let ordersAdminCache = { allRows: [], unreadByOrderId: {} };
 let ordersStatBuckets = { today: [], week: [], month: [], year: [] };
@@ -6547,7 +6559,7 @@ function loadOrdersAdmin() {
   // إحصائية الطلبات (يومي/أسبوعي/شهري/سنوي) — بالخلفية بدون ما توقف عرض الطلبات
   (async () => {
     try {
-      const allSnap = await db.collection('orders').get();
+      const allSnap = await getAllOrders();
       const now = new Date();
       const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
       const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000; // آخر 7 أيام (تشمل اليوم)
@@ -6752,7 +6764,7 @@ async function performGlobalOrderSearch() {
   document.getElementById('convertAllToArrivedBtn').classList.add('hidden');
   document.getElementById('ordersSearchClearBtn').classList.remove('hidden');
   try {
-    const snap = await db.collection('orders').get();
+    const snap = await getAllOrders();
     const qLower = qRaw.toLowerCase();
     const qDigits = qRaw.replace(/\D/g,'');
     const qIdMatch = qRaw.replace(/^#/,'').trim();
@@ -6781,7 +6793,7 @@ async function loadLibraryCustomers() {
   const list = document.getElementById('libraryCustomersList');
   list.innerHTML = '<p>جاري التحميل...</p>';
   try {
-    const snap = await db.collection('orders').get();
+    const snap = await getAllOrders();
     const byPhone = {};
     snap.docs.forEach(d => {
       const o = d.data();
@@ -7266,7 +7278,7 @@ async function khMsLoadOrders() {
   list.innerHTML = '<p class="loader">جاري التحميل...</p>';
   try {
     const [snap, booksSnap] = await Promise.all([
-      db.collection('orders').get(),
+      getAllOrders(),
       db.collection('books').where('teacherName', '==', name).get()
     ]);
     const shareById = {};
@@ -8253,7 +8265,7 @@ async function loadAdminTeacherStores() {
     // كل الطلبات غير الملغاة — نحسب المستحق حيّاً هنا (توصيل ذاتي = مستحق للمكتبة، توصيل المكتبة = مستحق للأستاذ)
     // بدل الاعتماد فقط على حقول محسوبة سلفاً كانت أحياناً ما تُحسب إلا بعد اكتمال الطلب، فتختفي الطلبات
     // "قيد التنفيذ" من هذي الشاشة رغم إنها فعلاً طلبات من متجر الأستاذ
-    const ordersSnap = await db.collection('orders').get();
+    const ordersSnap = await getAllOrders();
     const todayStart = new Date(); todayStart.setHours(0,0,0,0);
     const todayStartMs = todayStart.getTime();
     const selfOwed = {}, selfCount = {}, libOwed = {}, libCount = {}, todayCount = {};
@@ -8997,7 +9009,7 @@ async function loadTeacherEarningsAdmin() {
   if (!list) return;
   const teachersSnap = await db.collection('teachers').get();
   // نشمل كل الطلبات غير الملغاة (مو بس المكتملة) — عشان الطلبات "قيد التنفيذ" تظهر هي كمان
-  const ordersSnap = await db.collection('orders').get();
+  const ordersSnap = await getAllOrders();
   const relevantOrders = ordersSnap.docs.filter(d => { const o = d.data(); return computeEffectiveStatus(o) === 'completed' && !(o.fulfillment === 'teacher' && khOrderDeliveredBy(o) === 'teacher'); });
   const booksSnap = await db.collection('books').get();
   const bookInfoById = {};
@@ -9037,7 +9049,7 @@ async function settleTeacherEarnings(teacherName) {
   if (!confirm(`تأكيد إنك حاسبت الأستاذ ${teacherName} على كامل المبلغ المستحق؟`)) return;
   // نشمل كل الطلبات غير الملغاة (مو بس المكتملة) — الطلبات "قيد التنفيذ" اللي فيها ملازم لهذا الأستاذ
   // تدخل بالحساب هي كمان، ونحسب حصته حيّاً لو ما كانت محسوبة سلفاً
-  const ordersSnap = await db.collection('orders').get();
+  const ordersSnap = await getAllOrders();
   const relevant = ordersSnap.docs.filter(d => {
     const o = d.data();
     if (computeEffectiveStatus(o) !== 'completed') return false; // المستحق بس للطلبات الواصلة
@@ -9678,7 +9690,7 @@ async function loadTeacherBookletCustomers() {
     const booksSnap = await db.collection('books').where('teacherName','==', currentTeacher.name).get();
     const myBookIds = new Set(booksSnap.docs.map(d => d.id));
     if (myBookIds.size === 0) { list.innerHTML = '<div class="card"><p>لسا ما رفعت أي ملزمة.</p></div>'; return; }
-    const ordersSnap = await db.collection('orders').get();
+    const ordersSnap = await getAllOrders();
     const buyers = [];
     ordersSnap.docs.forEach(d => {
       const o = d.data();
@@ -9725,7 +9737,7 @@ async function loadTeacherOrders() {
     const teacherBookIds = new Set(booksSnap.docs.map(d => d.id));
     let libDocs = [];
     if (teacherBookIds.size > 0) {
-      const allOrdersSnap = await db.collection('orders').get();
+      const allOrdersSnap = await getAllOrders();
       libDocs = allOrdersSnap.docs.filter(d => {
         const o = d.data();
         if (o.fulfillment === 'teacher') return false;
@@ -9826,7 +9838,7 @@ async function loadTeacherOrdersByPeriod(period) {
     const teacherBookIds = new Set(booksSnap.docs.map(d => d.id));
     let libRows = [];
     if (teacherBookIds.size > 0) {
-      const allOrdersSnap = await db.collection('orders').get();
+      const allOrdersSnap = await getAllOrders();
       libRows = allOrdersSnap.docs.filter(d => {
         const o = d.data();
         if (o.fulfillment === 'teacher') return false; // هذي انحسبت أعلاه
@@ -11913,8 +11925,8 @@ setInterval(autoEscalateOrderStatuses, 120000); // كل دقيقتين: تحدي
 async function autoEscalateOrderStatuses() {
   if (!currentStaffRole) return; // نشغّلها فقط لما يكون هناك جلسة موظف/مشرف مسجّلة (صلاحيات الكتابة)
   try {
-    const snap = await db.collection('orders').where('status','in',['pending','processing','delivering']).get();
-    for (const d of snap.docs) {
+    const snap = await getAllOrders();
+    for (const d of snap.docs.filter(x => ['pending','processing','delivering'].includes(x.data().status))) {
       const o = d.data();
       if (o.fulfillment === 'teacher') continue; // الأستاذ يدير حالة طلبات متجره يدوياً بنفسه
       const effectiveStatus = computeEffectiveStatus(o);
@@ -12227,7 +12239,7 @@ function setAppIconBadge(count) {
 
 async function refreshBellBadge() {
   try {
-    const allOrdersSnap = await db.collection('orders').get();
+    const allOrdersSnap = await getAllOrders();
     const ordersSnap = { docs: allOrdersSnap.docs.filter(d => d.data().seenByStaff !== true), size: 0 };
     ordersSnap.size = ordersSnap.docs.length;
     const msgsSnap = await db.collection('messages').where('readByStaff','==', false).get();
@@ -12255,7 +12267,7 @@ async function openNotificationCenter() {
   const list = document.getElementById('notificationCenterList');
   list.innerHTML = '<p>جاري التحميل...</p>';
   try {
-    const allOrdersSnap = await db.collection('orders').get();
+    const allOrdersSnap = await getAllOrders();
     const ordersSnap = { docs: allOrdersSnap.docs.filter(d => d.data().seenByStaff !== true), size: 0 };
     ordersSnap.size = ordersSnap.docs.length;
     const msgsSnap = await db.collection('messages').where('readByStaff','==', false).get();
@@ -12334,7 +12346,7 @@ async function openNotificationItem(type, id, orderId, threadId) {
 // علّم كل الإشعارات الحالية كمقروءة الآن، وابدأ التتبع من هذي اللحظة فصاعداً
 async function markAllCurrentNotificationsReadNow() {
   try {
-    const allOrdersSnap = await db.collection('orders').get();
+    const allOrdersSnap = await getAllOrders();
     const ordersSnap = { docs: allOrdersSnap.docs.filter(d => d.data().seenByStaff !== true), size: 0 };
     ordersSnap.size = ordersSnap.docs.length;
     const msgsSnap = await db.collection('messages').where('readByStaff','==', false).get();

@@ -8020,7 +8020,16 @@ function pmCss() {
 .pm-tg:after{content:"";position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .pm-tg.on{background:#0f9d6e}.pm-tg.on:after{right:23px}
 .pm-cred{background:#0b1a33;color:#fff;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.9;white-space:pre-wrap;direction:rtl}
-.pm-cred b{color:#e7c87a;direction:ltr;unicode-bidi:isolate}`;
+.pm-cred b{color:#e7c87a;direction:ltr;unicode-bidi:isolate}
+.pm-grp{margin-bottom:12px}.pm-gt{font-size:13.5px;font-weight:800;color:#0f172a;margin-bottom:6px}
+.pm-gr{display:grid;gap:6px}.pm-gi{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:#64748b;font-weight:700;text-align:center;margin:0}
+.pm-gi input{width:100%;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:10px;padding:9px 6px;font-size:15px;font-weight:800;text-align:center;font-family:inherit;background:#fbfbfd;margin:0;color:#0f172a}
+.pm-gi input:not(:placeholder-shown){border-color:#c9a14a;background:#fbf5e6}
+.pm-vis{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;font-weight:700;color:#475569;border-top:1px dashed #e5e7eb;padding-top:10px}
+.pm-vis span{background:#fdecea;color:#b42318;border-radius:999px;padding:3px 9px}.pm-vis span.on{background:#e8f7f1;color:#047857}
+.pm-det summary{cursor:pointer;font-weight:800;font-size:14px;color:#0f172a;list-style:none;display:flex;align-items:center;gap:6px}.pm-det summary::-webkit-details-marker{display:none}
+.pm-det[open] summary svg{transform:rotate(-90deg)}
+.pm-pr input::placeholder{color:#9aa3b2;font-weight:600;font-size:12.5px}`;
   document.head.appendChild(st);
 }
 
@@ -8052,7 +8061,7 @@ function pmRender(err) {
     <div class="pm-btns"><button class="pm-b gold" onclick="pmShareApp()">${pmI('share')} مشاركة الرابط</button>${adm ? `<button class="pm-b glass" onclick="pmNewSheet()">${pmI('plus')} مروّج جديد</button>` : `<button class="pm-b glass" onclick="pmCopy(PM_APP_URL,'تم نسخ الرابط')">${pmI('copy')} نسخ الرابط</button>`}</div></div>
     ${err ? `<div class="pm-note" style="background:#fdecea;color:#b42318">تعذر تحميل المروجين — تأكد من تحديث قواعد Firestore (promoters)</div>` : ''}
     ${L.length ? L.map(p => { const t = pmTotals(p.id); return `<div class="pm-row" onclick="pmOpen('${p.id}')"><div class="pm-av ${p.active === false ? 'off' : ''}">${pmEsc(String(p.name || 'م').trim().charAt(0))}</div>
-      <div class="tx"><b>${pmEsc(p.name)}${p.active === false ? ' <small style="color:#b42318">· موقوف</small>' : ''}</b><span>@${pmEsc(p.username)} · ${t.cnt} طلب · توصيل ${pmFmt(p.deliveryFee)}</span></div>
+      <div class="tx"><b>${pmEsc(p.name)}${p.active === false ? ' <small style="color:#b42318">· موقوف</small>' : ''}</b><span>@${pmEsc(p.username)} · ${t.cnt} طلب · توصيل ${pmFmt(p.deliveryFee)}${(p.stagePrices && Object.values(p.stagePrices).some(o => o && Object.keys(o).length)) || (p.prices && Object.values(p.prices).some(o => o && Object.keys(o).length)) ? '' : ' · <b style="color:#b42318;display:inline">لم تُحدد أسعاره</b>'}</span></div>
       <div class="amt"><b>${pmFmt(t.owed)}</b><span>مستحق له</span></div>${pmI('chev', 16)}</div>`; }).join('') : `<div class="pm-note">لا يوجد مروّجون بعد — اضغط «مروّج جديد» لإنشاء حساب وإرسال الرابط له</div>`}`;
 }
 function pmCopy(t, m) { const done = () => alert(m || 'تم النسخ ✅'); if (navigator.clipboard) navigator.clipboard.writeText(t).then(done).catch(() => { prompt('انسخ النص:', t); }); else prompt('انسخ النص:', t); }
@@ -8168,39 +8177,82 @@ function pmLibPrice(k, id) {
   const x = (c[k] || {})[id]; return x ? +x.price || 0 : 0;
 }
 function pmPricesHtml(p) {
+  const SP = p.stagePrices || {};
+  const inp = (k, st, lbl) => { const v = (SP[k] || {})[st]; return `<label class="pm-gi"><span>${lbl}</span><input class="pm-sp" data-k="${k}" data-st="${pmEsc(st)}" inputmode="numeric" dir="ltr" placeholder="—" value="${v != null && +v > 0 ? +v : ''}" oninput="pmSpChanged()"></label>`; };
+  const grp = (t, ic, k, list) => `<div class="pm-grp"><div class="pm-gt">${t}</div><div class="pm-gr" style="grid-template-columns:repeat(${list.length},1fr)">${list.map(([st, l]) => inp(k, st, l)).join('')}</div></div>`;
+  const others = Object.values(PM.list).filter(x => x.id !== p.id && ((x.stagePrices && Object.keys(x.stagePrices).length) || (x.prices && Object.values(x.prices).some(o => o && Object.keys(o).length))));
   return `<div class="pm-card pm-f"><h4>${pmI('truck')} أجور التوصيل لهذا المروّج</h4><input id="pmDel" inputmode="numeric" dir="ltr" value="${+p.deliveryFee || 0}"></div>
-    <div class="pm-note">اكتب سعر المروّج لكل مادة. الخانة الفارغة = سعر المكتبة العادي (يظهر رمادياً). أي تغيير يظهر عند المروّج فوراً بعد الحفظ.</div>
-    <div class="pm-card" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font-size:13px;font-weight:700;flex:1 1 100%">تعديل سريع لكل المواد</span>
-      <input id="pmBulk" inputmode="numeric" dir="ltr" placeholder="المبلغ" style="width:90px;border:1.5px solid #e5e7eb;border-radius:10px;padding:8px;font-family:inherit">
-      <button class="pm-b line sm" onclick="pmBulk(-1)">خصم من سعر المكتبة</button><button class="pm-b line sm" onclick="pmBulk(1)">زيادة</button><button class="pm-b line sm" onclick="pmBulk(0)">تفريغ الكل</button></div>
-    <div id="pmPrBody"><div class="pm-card" style="text-align:center;color:#94a3b8">جارٍ تحميل المواد…</div></div>
+    <div class="pm-card"><h4>${pmI('tag')} أسعار ${pmEsc(p.name)}</h4>
+      <div style="font-size:12.5px;color:#64748b;margin:-4px 0 10px;line-height:1.6">المروّج يرى <b>فقط</b> الأسعار التي تحددها هنا. أي مادة بدون سعر لا تظهر له ولا يستطيع طلبها.</div>
+      ${grp('📦 البكجات', 'pkg', 'pkg', [['primary', 'الابتدائية'], ['middle', 'المتوسطة'], ['secondary', 'الإعدادية']])}
+      ${grp('📗 الكتب المفردة (سعر الكتاب الواحد)', 'book', 'subj', [['primary', 'الابتدائية'], ['middle', 'المتوسطة'], ['secondary', 'الإعدادية']])}
+      ${grp('📓 الدفاتر', 'nb', 'nb', [['150', '150 صفحة'], ['200', '200 صفحة']])}
+      ${grp('📔 الكراسات', 'wb', 'wb', [['تمهيدي', 'تمهيدي'], ['KG1', 'KG1'], ['KG2', 'KG2']])}
+      <div id="pmVis" class="pm-vis"></div></div>
+    <div class="pm-card"><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      ${others.length ? `<select id="pmCopyFrom" style="flex:1;min-width:140px;border:1.5px solid #e5e7eb;border-radius:10px;padding:8px;font-family:inherit;margin:0"><option value="">نسخ الأسعار من مروّج آخر…</option>${others.map(o => `<option value="${o.id}">${pmEsc(o.name)}</option>`).join('')}</select><button class="pm-b line sm" onclick="pmCopyPrices()">نسخ</button>` : ''}
+      <button class="pm-b red sm" onclick="pmBulk(0)">تفريغ كل الأسعار</button></div></div>
+    <details class="pm-card pm-det"><summary>${pmI('chev', 16)} سعر خاص لمادة معيّنة (اختياري)</summary>
+      <div style="font-size:12px;color:#64748b;margin:8px 0 4px">إذا أردت أن تختلف مادة عن السعر العام. الرقم الرمادي = السعر العام الذي سيأخذه، و«لا يظهر» = بدون سعر.</div>
+      <div id="pmPrBody"><div style="text-align:center;color:#94a3b8;padding:10px">جارٍ تحميل المواد…</div></div></details>
     <div id="pmPm" class="pm-msg"></div>
     <div style="position:sticky;bottom:-24px;background:#f6f7fa;padding:10px 0 4px"><button class="pm-b navy" id="pmPs" style="width:100%" onclick="pmSavePrices()">${pmI('check')} حفظ الأسعار</button></div>`;
 }
 function pmFillPrices() {
   const body = document.getElementById('pmPrBody'), p = PM.list[PM.open]; if (!body || !p || !PM.cat) return;
   const c = PM.cat, P = p.prices || {}, val = (k, id) => { const v = (P[k] || {})[id]; return v != null && +v > 0 ? +v : ''; };
-  const row = (k, id, name, sub) => `<div class="pm-pr"><div class="tx">${pmEsc(name)}<span>${pmEsc(sub)} · المكتبة ${pmFmt(pmLibPrice(k, id))}</span></div><input data-k="${k}" data-id="${pmEsc(id)}" inputmode="numeric" placeholder="${pmFmt(pmLibPrice(k, id))}" value="${val(k, id)}"></div>`;
+  const row = (k, id, name, sub) => { const im = k === 'subj' ? (c.subjects[id] || {}).image : k === 'nb' || k === 'wb' ? ((c[k][id] || {}).image || ((c[k][id] || {}).images || [])[0]) : ''; return `<div class="pm-pr">${im ? `<img src="${pmEsc(im)}" alt="" style="width:36px;height:36px;border-radius:9px;object-fit:cover;flex:none">` : ''}<div class="tx">${pmEsc(name)}<span>${pmEsc(sub)} · المكتبة ${pmFmt(pmLibPrice(k, id))}</span></div><input data-k="${k}" data-id="${pmEsc(id)}" inputmode="numeric" placeholder="" value="${val(k, id)}" oninput="pmVisCount()"></div>`; };
   const grades = Object.entries(c.grades).map(([id, g]) => ({ id, ...g })).sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
   const stg = { primary: 'الابتدائية', middle: 'المتوسطة', secondary: 'الإعدادية' };
-  let h = `<div class="pm-card"><h4>📦 البكجات (حسب الصف)</h4>${grades.map(g => row('pkg', g.id, 'بكج ' + g.name, stg[g.stage] || '')).join('')}</div>`;
-  h += `<div class="pm-card"><h4>📗 الكتب المفردة</h4>${grades.map(g => { const S = Object.entries(c.subjects).filter(([, s]) => s.gradeId === g.id); return S.length ? `<div class="pm-gh">${pmEsc(g.name)}</div>${S.map(([id, s]) => row('subj', id, s.name, g.name)).join('')}` : ''; }).join('')}</div>`;
-  h += `<div class="pm-card"><h4>📓 الدفاتر</h4>${Object.entries(c.nb).sort((a, b) => String(a[1].title).localeCompare(b[1].title, 'ar')).map(([id, n]) => row('nb', id, n.title, n.pages ? n.pages + ' صفحة' : 'دفتر')).join('') || '<span style="color:#94a3b8;font-size:13px">لا توجد دفاتر</span>'}</div>`;
-  h += `<div class="pm-card"><h4>📔 الكراسات</h4>${Object.entries(c.wb).sort((a, b) => String((a[1].folderName || '') + a[1].title).localeCompare((b[1].folderName || '') + b[1].title, 'ar')).map(([id, w]) => row('wb', id, w.title, w.folderName || 'كراسة')).join('') || '<span style="color:#94a3b8;font-size:13px">لا توجد كراسات</span>'}</div>`;
-  body.innerHTML = h;
+  let h = `<div class="pm-gh">📦 البكجات</div>${grades.map(g => row('pkg', g.id, 'بكج ' + g.name, stg[g.stage] || '')).join('')}`;
+  h += `<div class="pm-gh">📗 الكتب المفردة</div>${grades.map(g => { const S = Object.entries(c.subjects).filter(([, s]) => s.gradeId === g.id); return S.length ? `<div class="pm-gh" style="color:#64748b;margin-top:6px">${pmEsc(g.name)}</div>${S.map(([id, s]) => row('subj', id, s.name, g.name)).join('')}` : ''; }).join('')}`;
+  h += `<div class="pm-gh">📓 الدفاتر</div>${Object.entries(c.nb).sort((a, b) => String(a[1].title).localeCompare(b[1].title, 'ar')).map(([id, n]) => row('nb', id, n.title, n.pages ? n.pages + ' صفحة' : 'بدون عدد صفحات')).join('') || '<span style="color:#94a3b8;font-size:13px">لا توجد دفاتر</span>'}`;
+  h += `<div class="pm-gh">📔 الكراسات</div>${Object.entries(c.wb).sort((a, b) => String((a[1].folderName || '') + a[1].title).localeCompare((b[1].folderName || '') + b[1].title, 'ar')).map(([id, w]) => row('wb', id, w.title, (w.folderName || 'بدون فولدر') + (pmWbGroup(w) ? '' : ' · ليست تمهيدي/KG1/KG2'))).join('') || '<span style="color:#94a3b8;font-size:13px">لا توجد كراسات</span>'}`;
+  body.innerHTML = h; pmSpChanged();
+}
+function pmWbGroup(w) { const t = String((w && w.folderName) || '') + ' ' + String((w && w.title) || ''); if (/تمهيد/.test(t)) return 'تمهيدي'; if (/kg\s*-?\s*1|كي\s*جي\s*1|روضة\s*1/i.test(t)) return 'KG1'; if (/kg\s*-?\s*2|كي\s*جي\s*2|روضة\s*2/i.test(t)) return 'KG2'; return null; }
+function pmStageOf(k, id) {
+  const c = PM.cat; if (!c) return null;
+  if (k === 'pkg') { const g = c.grades[id]; return g && g.stage; }
+  if (k === 'subj') { const x = c.subjects[id], g = x && c.grades[x.gradeId]; return g && g.stage; }
+  if (k === 'nb') { const n = c.nb[id], pg = n && String(n.pages || ''); return /200/.test(pg) ? '200' : /150/.test(pg) ? '150' : null; }
+  if (k === 'wb') return pmWbGroup(c.wb[id]); return null;
+}
+const pmNum = v => +toEnglishDigits(String(v || '')).replace(/\D/g, '') || 0;
+function pmStageInput(k, st) { const i = [...document.querySelectorAll('.pm-sp')].find(x => x.dataset.k === k && x.dataset.st === st); return i ? pmNum(i.value) : 0; }
+// السعر العام الذي يأخذه المروّج إذا تُركت خانة المادة فارغة (0 = لا تظهر له)
+function pmFallback(k, id) { const st = pmStageOf(k, id); return st ? pmStageInput(k, st) : 0; }
+function pmSpChanged() { document.querySelectorAll('#pmPrBody input[data-k]').forEach(i => { const f = pmFallback(i.dataset.k, i.dataset.id); i.placeholder = f > 0 ? pmFmt(f) : 'لا يظهر'; }); pmVisCount(); }
+function pmVisCount() {
+  const box = document.getElementById('pmVis'); if (!box || !PM.cat) return; const c = PM.cat;
+  const own = {}; document.querySelectorAll('#pmPrBody input[data-k]').forEach(i => { own[i.dataset.k + ':' + i.dataset.id] = pmNum(i.value); });
+  const p = PM.list[PM.open] || {}, P = p.prices || {};
+  const cnt = k => Object.keys(c[{ pkg: 'grades', subj: 'subjects', nb: 'nb', wb: 'wb' }[k]]).filter(id => { const key = k + ':' + id; const o = key in own ? own[key] : +((P[k] || {})[id] || 0); return o > 0 || pmFallback(k, id) > 0; }).length;
+  const tot = k => Object.keys(c[{ pkg: 'grades', subj: 'subjects', nb: 'nb', wb: 'wb' }[k]]).length;
+  box.innerHTML = `يظهر للمروّج: ${[['pkg', 'بكج'], ['subj', 'كتاب'], ['nb', 'دفتر'], ['wb', 'كراسة']].map(([k, l]) => `<span class="${cnt(k) ? 'on' : ''}">${cnt(k)}/${tot(k)} ${l}</span>`).join('')}`;
+}
+function pmCopyPrices() {
+  const id = (document.getElementById('pmCopyFrom') || {}).value; const o = PM.list[id]; if (!o) return alert('اختر المروّج');
+  const SP = o.stagePrices || {}, P = o.prices || {};
+  document.querySelectorAll('.pm-sp').forEach(i => { const v = (SP[i.dataset.k] || {})[i.dataset.st]; i.value = v > 0 ? v : ''; });
+  document.querySelectorAll('#pmPrBody input[data-k]').forEach(i => { const v = (P[i.dataset.k] || {})[i.dataset.id]; i.value = v > 0 ? v : ''; });
+  document.getElementById('pmDel').value = +o.deliveryFee || 0; pmSpChanged(); pmMsg('pmPm', 'نُسخت أسعار ' + o.name + ' — اضغط «حفظ الأسعار» لتثبيتها', true);
 }
 function pmBulk(dir) {
-  const amt = +toEnglishDigits((document.getElementById('pmBulk') || {}).value || '').replace(/\D/g, '') || 0;
-  if (dir !== 0 && !amt) return alert('اكتب المبلغ أولاً');
-  document.querySelectorAll('#pmPrBody input[data-k]').forEach(i => { if (dir === 0) { i.value = ''; return; } const lib = pmLibPrice(i.dataset.k, i.dataset.id); const v = lib + dir * amt; i.value = v > 0 ? v : ''; });
+  if (dir === 0 && !confirm('تفريغ كل أسعار هذا المروّج؟ (لن يُحفظ حتى تضغط حفظ)')) return;
+  document.querySelectorAll('.pm-sp,#pmPrBody input[data-k]').forEach(i => i.value = ''); pmSpChanged();
 }
 async function pmSavePrices() {
   const pid = PM.open, p = PM.list[pid]; if (!p) return;
-  const prices = { pkg: {}, subj: {}, nb: {}, wb: {} };
-  document.querySelectorAll('#pmPrBody input[data-k]').forEach(i => { const v = +toEnglishDigits(i.value).replace(/\D/g, '') || 0; if (v > 0) prices[i.dataset.k][i.dataset.id] = v; });
-  const deliveryFee = +toEnglishDigits(document.getElementById('pmDel').value).replace(/\D/g, '') || 0;
+  const prices = { ...(p.prices ? JSON.parse(JSON.stringify(p.prices)) : {}) };
+  ['pkg', 'subj', 'nb', 'wb'].forEach(k => { prices[k] = prices[k] || {}; });
+  const rows = document.querySelectorAll('#pmPrBody input[data-k]');
+  if (rows.length) { ['pkg', 'subj', 'nb', 'wb'].forEach(k => prices[k] = {}); rows.forEach(i => { const v = pmNum(i.value); if (v > 0) prices[i.dataset.k][i.dataset.id] = v; }); }
+  const stagePrices = { pkg: {}, subj: {}, nb: {}, wb: {} };
+  document.querySelectorAll('.pm-sp').forEach(i => { const v = pmNum(i.value); if (v > 0) stagePrices[i.dataset.k][i.dataset.st] = v; });
+  const deliveryFee = pmNum(document.getElementById('pmDel').value);
   const b = document.getElementById('pmPs'); b.disabled = true;
-  try { await db.collection('promoters').doc(pid).update({ prices, deliveryFee, pricesUpdatedAt: Date.now() }); pmMsg('pmPm', '✅ حُفظت الأسعار — ظهرت عند المروّج الآن', true); }
+  try { await db.collection('promoters').doc(pid).update({ prices, stagePrices, deliveryFee, pricesUpdatedAt: Date.now() }); pmMsg('pmPm', '✅ حُفظت الأسعار — ظهرت عند المروّج الآن', true); }
   catch (e) { console.error(e); pmMsg('pmPm', 'تعذر الحفظ: ' + (e.message || '')); }
   b.disabled = false;
 }

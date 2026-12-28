@@ -6527,12 +6527,14 @@ function pressStart() {
   if (pressUnsub) return;
   pressUnsub = db.collection('pressOrders').where('processingAt', '>', 0).orderBy('processingAt', 'desc').limit(300)
     .onSnapshot(snap => {
-      pressRows = snap.docs.map(d => ({ id: d.id, o: d.data() })).filter(r => !(r.o.status === 'cancelled' && !r.o.libStatus));
+      pressRows = snap.docs.map(d => ({ id: d.id, o: d.data() }));
       renderOrdersFromCache();
     }, err => console.error('pressOrders listener failed', err));
 }
 function pressTab(o) {
+  if (o.libProblem) return 'problems';
   if (o.libStatus === 'completed') return 'arrived';
+  if ((o.status === 'cancelled' || o.returned) && !o.libStatus) return 'cancelled'; // أُلغي من برنامج الموظفين قبل الإرسال
   if (o.libStatus === 'cancelled') return 'cancelled';
   if (o.libStatus === 'postponed') return 'delivering';
   if (o.deliveringThresholdAt && Date.now() >= o.deliveringThresholdAt) return 'delivering';
@@ -6542,13 +6544,20 @@ function pressEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, ch 
 function pressCard(r, tab) {
   const o = r.o, id = r.id, addr = [o.province, o.district, o.landmark].filter(Boolean).join(' — ') || o.address || '';
   const day = ts => new Date(ts).toLocaleDateString('ar-EG', { weekday:'long', day:'numeric', month:'numeric' });
-  const acts = tab === 'delivering'
+  const empCx = (o.status === 'cancelled' || o.returned) && !o.libStatus;
+  const prob = `<button class="small-btn" style="background:#fff7ed;color:#c2410c;border-color:#fdba74;" onclick="pressProblem('${id}')">⚠️ مشكلة بالطلب</button>`;
+  const acts = tab === 'problems'
+    ? `<button class="small-btn" style="background:#16a34a;color:#fff;" onclick="pressSolve('${id}')">✓ تم حل المشكلة</button>`
+    : tab === 'delivering'
     ? `<button class="small-btn" style="background:#16a34a;color:#fff;" onclick="pressSet('${id}','completed')">✅ تم التوصيل</button>
        <button class="small-btn" style="background:#f59e0b;color:#fff;" onclick="pressPostpone('${id}')">⏸️ تأجيل</button>
-       <button class="small-btn" style="background:#b91c1c;color:#fff;" onclick="pressSet('${id}','cancelled')">❌ تم إلغاء الطلب</button>`
-    : (tab === 'arrived' || tab === 'cancelled') ? `<button class="small-btn" onclick="pressSet('${id}',null)">↩ إرجاع إلى قيد التوصيل</button>` : '';
+       <button class="small-btn" style="background:#b91c1c;color:#fff;" onclick="pressSet('${id}','cancelled')">❌ تم إلغاء الطلب</button>${prob}`
+    : tab === 'processing' ? prob
+    : empCx ? '' : (tab === 'arrived' || tab === 'cancelled') ? `<button class="small-btn" onclick="pressSet('${id}',null)">↩ إرجاع إلى قيد التوصيل</button>` : '';
   return `<div class="card" style="border-inline-start:5px solid #7c3aed;margin-bottom:10px;">
     <div style="display:inline-block;background:#ede9fe;color:#5b21b6;font-weight:bold;border-radius:8px;padding:4px 10px;font-size:13px;margin-bottom:8px;">📋 من برنامج الموظفين${o.enteredBy ? ' — أدخله: ' + pressEsc(o.enteredBy) : ''}${o.pressCode ? ' · رقم الطلب ' + pressEsc(o.pressCode) : ''}</div>
+    ${o.libProblem ? `<div style="background:#fee2e2;color:#991b1b;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">⚠️ مشكلة: ${pressEsc(o.libProblem)}${o.libProblemBy ? ' <small>— ' + pressEsc(o.libProblemBy) + '</small>' : ''}</div>` : ''}
+    ${empCx ? `<div style="background:#f3f4f6;color:#374151;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">❌ ${o.returned ? 'راجع — سجّله برنامج الموظفين' : 'أُلغي من برنامج الموظفين قبل الإرسال'}</div>` : ''}
     ${o.libStatus === 'postponed' && o.postponedTo ? `<div style="background:#fef3c7;color:#92400e;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">⏸️ مؤجل إلى ${day(o.postponedTo)}</div>` : ''}
     <p style="margin:0 0 4px;font-weight:bold;font-size:16px;">${pressEsc(o.studentName)}</p>
     <p style="margin:0 0 4px;" dir="ltr">📞 ${pressEsc(o.studentPhone)}${o.altPhone ? ' — ' + pressEsc(o.altPhone) : ''}</p>
@@ -6569,6 +6578,18 @@ async function pressSet(id, st, extra) {
   try { await db.collection('pressOrders').doc(id).update(patch); }
   catch (e) { console.error(e); alert('تعذّر الحفظ: ' + (e.code === 'permission-denied' ? 'لا توجد صلاحية — تأكد من قواعد pressOrders' : (e.message || ''))); }
 }
+async function pressProblem(id) {
+  const t = prompt('اكتب المشكلة (تظهر للزبون في رابط التتبع وللموظفين):');
+  if (!t || !t.trim()) return;
+  try { await db.collection('pressOrders').doc(id).update({ libProblem: t.trim(), libProblemAt: Date.now(), libProblemBy: pressStaffName() }); }
+  catch (e) { console.error(e); alert('تعذّر الحفظ: ' + (e.message || '')); }
+}
+async function pressSolve(id) {
+  if (!confirm('تم حل المشكلة؟ يرجع الطلب لتبويبه الطبيعي.')) return;
+  const del = firebase.firestore.FieldValue.delete();
+  try { await db.collection('pressOrders').doc(id).update({ libProblem: del, libProblemAt: del, libProblemBy: del }); }
+  catch (e) { console.error(e); alert('تعذّر الحفظ: ' + (e.message || '')); }
+}
 function pressPostpone(id) {
   const n = parseInt(prompt('تأجيل التوصيل — بعد كم يوم؟ (1 = غداً)', '1'), 10);
   if (!(n > 0)) return;
@@ -6581,7 +6602,7 @@ function pressCopyLink(id) {
 }
 function pressDecorate() {
   const list = document.getElementById('ordersAdminList');
-  const counts = { processing: 0, delivering: 0, arrived: 0, cancelled: 0 };
+  const counts = { processing: 0, delivering: 0, arrived: 0, cancelled: 0, problems: 0 };
   pressRows.forEach(r => { const t = pressTab(r.o); if (counts[t] != null) counts[t]++; });
   const { allRows } = ordersAdminCache;
   const base = {
@@ -6589,8 +6610,9 @@ function pressDecorate() {
     delivering: allRows.filter(({o}) => o.status === 'delivering' && !o.hasProblem).length,
     arrived: allRows.filter(({o}) => o.status === 'completed' && !o.hasProblem).length,
     cancelled: allRows.filter(({o}) => o.status === 'cancelled' && !o.hasProblem).length,
+    problems: allRows.filter(({o}) => !!o.hasProblem).length,
   };
-  const idMap = { processing:'ordersTabProcessingCount', delivering:'ordersTabDeliveringCount', arrived:'ordersTabArrivedCount', cancelled:'ordersTabCancelledCount' };
+  const idMap = { processing:'ordersTabProcessingCount', delivering:'ordersTabDeliveringCount', arrived:'ordersTabArrivedCount', cancelled:'ordersTabCancelledCount', problems:'ordersTabProblemsCount' };
   Object.keys(idMap).forEach(k => { const el = document.getElementById(idMap[k]); const n = base[k] + counts[k]; if (el) el.textContent = n > 0 ? `(${n})` : ''; });
   if (!list || counts[currentOrdersTab] == null) return;
   const mine = pressRows.filter(r => pressTab(r.o) === currentOrdersTab)

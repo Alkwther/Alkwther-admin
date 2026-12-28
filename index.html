@@ -6519,19 +6519,89 @@ async function robustCopy(text) {
 }
 
 let currentOrdersTab = 'new';
-
-
-// ===== توفير القراءات: مستمع واحد لكل الطلبات بالجلسة، وكل الشاشات تقرأ منه بدل ما تقرأ كل الطلبات من جديد كل مرة =====
-let __ordLive = null;
-function allOrdersLive() {
-  if (__ordLive) return __ordLive.ready;
-  let ok, bad; const ready = new Promise((a, b) => { ok = a; bad = b; });
-  __ordLive = { snap: null, ready };
-  db.collection('orders').onSnapshot(snap => { if (__ordLive) __ordLive.snap = snap; ok(snap); },
-    err => { console.error(err); __ordLive = null; bad(err); });
-  return ready;
+// ═════════ طلبات برنامج موظفي المطبعة (pressOrders) — تظهر من "قيد التنفيذ" (بعد "تم الإدخال") ولا تظهر في "جديدة" ═════════
+// لا تُحسب في إحصائيات المكتبة. التحكم: تم التوصيل / تأجيل / تم إلغاء الطلب (الزبون رفض) — بدون أي تحويل تلقائي بعد مدة
+let pressRows = [];
+let pressUnsub = null;
+function pressStart() {
+  if (pressUnsub) return;
+  pressUnsub = db.collection('pressOrders').where('processingAt', '>', 0).orderBy('processingAt', 'desc').limit(300)
+    .onSnapshot(snap => {
+      pressRows = snap.docs.map(d => ({ id: d.id, o: d.data() })).filter(r => !(r.o.status === 'cancelled' && !r.o.libStatus));
+      renderOrdersFromCache();
+    }, err => console.error('pressOrders listener failed', err));
 }
-async function getAllOrders() { const snap = await allOrdersLive(); return (__ordLive && __ordLive.snap) || snap; }
+function pressTab(o) {
+  if (o.libStatus === 'completed') return 'arrived';
+  if (o.libStatus === 'cancelled') return 'cancelled';
+  if (o.libStatus === 'postponed') return 'delivering';
+  if (o.deliveringThresholdAt && Date.now() >= o.deliveringThresholdAt) return 'delivering';
+  return 'processing';
+}
+function pressEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function pressCard(r, tab) {
+  const o = r.o, id = r.id, addr = [o.province, o.district, o.landmark].filter(Boolean).join(' — ') || o.address || '';
+  const day = ts => new Date(ts).toLocaleDateString('ar-EG', { weekday:'long', day:'numeric', month:'numeric' });
+  const acts = tab === 'delivering'
+    ? `<button class="small-btn" style="background:#16a34a;color:#fff;" onclick="pressSet('${id}','completed')">✅ تم التوصيل</button>
+       <button class="small-btn" style="background:#f59e0b;color:#fff;" onclick="pressPostpone('${id}')">⏸️ تأجيل</button>
+       <button class="small-btn" style="background:#b91c1c;color:#fff;" onclick="pressSet('${id}','cancelled')">❌ تم إلغاء الطلب</button>`
+    : (tab === 'arrived' || tab === 'cancelled') ? `<button class="small-btn" onclick="pressSet('${id}',null)">↩ إرجاع إلى قيد التوصيل</button>` : '';
+  return `<div class="card" style="border-inline-start:5px solid #7c3aed;margin-bottom:10px;">
+    <div style="display:inline-block;background:#ede9fe;color:#5b21b6;font-weight:bold;border-radius:8px;padding:4px 10px;font-size:13px;margin-bottom:8px;">📋 من برنامج الموظفين${o.enteredBy ? ' — أدخله: ' + pressEsc(o.enteredBy) : ''}${o.pressCode ? ' · رقم الطلب ' + pressEsc(o.pressCode) : ''}</div>
+    ${o.libStatus === 'postponed' && o.postponedTo ? `<div style="background:#fef3c7;color:#92400e;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">⏸️ مؤجل إلى ${day(o.postponedTo)}</div>` : ''}
+    <p style="margin:0 0 4px;font-weight:bold;font-size:16px;">${pressEsc(o.studentName)}</p>
+    <p style="margin:0 0 4px;" dir="ltr">📞 ${pressEsc(o.studentPhone)}${o.altPhone ? ' — ' + pressEsc(o.altPhone) : ''}</p>
+    <p style="margin:0 0 4px;color:#5b6478;">📍 ${pressEsc(addr)}</p>
+    <p style="margin:0 0 4px;">📦 ${(o.items || []).map(pressEsc).join('<br>📦 ')}</p>
+    <p style="margin:0 0 4px;font-weight:bold;color:#b8903c;">💰 ${(Number(o.totalPrice)||0).toLocaleString('en-US')} د.ع</p>
+    <p style="margin:0 0 8px;color:#8a90a3;font-size:13px;">${o.deliveringThresholdAt ? '🚚 موعد التوصيل: ' + day(o.deliveringThresholdAt) : ''}${o.libBy && o.libStatus ? ' · آخر تغيير: ' + pressEsc(o.libBy) : ''}${o.addedBy ? ' · أضافه: ' + pressEsc(o.addedBy) : ''}</p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">${acts}<button class="small-btn" onclick="pressCopyLink('${id}')">🔗 رابط التتبع</button></div>
+  </div>`;
+}
+function pressStaffName() { const u = auth.currentUser; return u && u.email ? (u.email.startsWith('owner@') ? 'المدير' : u.email.split('@')[0]) : ''; }
+async function pressSet(id, st, extra) {
+  if (st === 'cancelled' && !confirm('تأكيد: الزبون رفض الطلب ولم يستلمه؟\nسيظهر في برنامج الموظفين بانتظار وصول الراجع.')) return;
+  if (st === 'completed' && !confirm('تأكيد: تم توصيل الطلب للزبون؟')) return;
+  const del = firebase.firestore.FieldValue.delete();
+  const patch = st ? { libStatus: st, libAt: Date.now(), libBy: pressStaffName(), ...(extra || {}) } : { libStatus: del, postponedTo: del, libAt: Date.now(), libBy: pressStaffName() };
+  if (st && st !== 'postponed') patch.postponedTo = del;
+  try { await db.collection('pressOrders').doc(id).update(patch); }
+  catch (e) { console.error(e); alert('تعذّر الحفظ: ' + (e.code === 'permission-denied' ? 'لا توجد صلاحية — تأكد من قواعد pressOrders' : (e.message || ''))); }
+}
+function pressPostpone(id) {
+  const n = parseInt(prompt('تأجيل التوصيل — بعد كم يوم؟ (1 = غداً)', '1'), 10);
+  if (!(n > 0)) return;
+  const d = new Date(); d.setHours(9, 0, 0, 0); d.setDate(d.getDate() + n);
+  pressSet(id, 'postponed', { postponedTo: d.getTime() });
+}
+function pressCopyLink(id) {
+  const url = 'https://alkwther.github.io/Manast-Alkwther/#p=' + id;
+  if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => alert('نُسخ رابط التتبع'), () => prompt('انسخ الرابط:', url)); else prompt('انسخ الرابط:', url);
+}
+function pressDecorate() {
+  const list = document.getElementById('ordersAdminList');
+  const counts = { processing: 0, delivering: 0, arrived: 0, cancelled: 0 };
+  pressRows.forEach(r => { const t = pressTab(r.o); if (counts[t] != null) counts[t]++; });
+  const { allRows } = ordersAdminCache;
+  const base = {
+    processing: allRows.filter(({o}) => !!o.processingAt && o.status === 'processing' && !o.hasProblem).length,
+    delivering: allRows.filter(({o}) => o.status === 'delivering' && !o.hasProblem).length,
+    arrived: allRows.filter(({o}) => o.status === 'completed' && !o.hasProblem).length,
+    cancelled: allRows.filter(({o}) => o.status === 'cancelled' && !o.hasProblem).length,
+  };
+  const idMap = { processing:'ordersTabProcessingCount', delivering:'ordersTabDeliveringCount', arrived:'ordersTabArrivedCount', cancelled:'ordersTabCancelledCount' };
+  Object.keys(idMap).forEach(k => { const el = document.getElementById(idMap[k]); const n = base[k] + counts[k]; if (el) el.textContent = n > 0 ? `(${n})` : ''; });
+  if (!list || counts[currentOrdersTab] == null) return;
+  const mine = pressRows.filter(r => pressTab(r.o) === currentOrdersTab)
+    .sort((a, b) => (b.o.libAt || b.o.processingAt || 0) - (a.o.libAt || a.o.processingAt || 0));
+  if (!mine.length) return;
+  const only = list.children.length === 1 && list.firstElementChild && list.firstElementChild.tagName === 'P';
+  const html = `<div style="margin-bottom:16px;"><p style="font-weight:bold;color:#5b21b6;background:#ede9fe;border-radius:8px;padding:8px 12px;margin-bottom:8px;">📋 طلبات برنامج الموظفين (${mine.length}) — لا تُحسب في إحصائيات المكتبة</p>${mine.map(r => pressCard(r, currentOrdersTab)).join('')}</div>`;
+  if (only) list.innerHTML = html; else list.insertAdjacentHTML('afterbegin', html);
+}
+
+
 let ordersAdminUnsubscribe = null;
 let ordersAdminCache = { allRows: [], unreadByOrderId: {} };
 let ordersStatBuckets = { today: [], week: [], month: [], year: [] };
@@ -6550,6 +6620,7 @@ function showOrdersStatDrilldown(period, keepOpen) {
 }
 function loadOrdersAdmin() {
   // أول مرة بس نفتح المستمع الحي؛ تبديل التبويبات بعدها يعيد الرسم من الذاكرة المخزّنة فوراً بدون ما يعيد الاتصال بقاعدة البيانات
+  pressStart();
   if (ordersAdminUnsubscribe) { renderOrdersFromCache(); return; }
   const list = document.getElementById('ordersAdminList');
 
@@ -6559,7 +6630,7 @@ function loadOrdersAdmin() {
   // إحصائية الطلبات (يومي/أسبوعي/شهري/سنوي) — بالخلفية بدون ما توقف عرض الطلبات
   (async () => {
     try {
-      const allSnap = await getAllOrders();
+      const allSnap = await db.collection('orders').get();
       const now = new Date();
       const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
       const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000; // آخر 7 أيام (تشمل اليوم)
@@ -6643,7 +6714,8 @@ function loadOrdersAdmin() {
     }, (err) => console.error('orders live listener failed', err));
 }
 
-function renderOrdersFromCache() {
+function renderOrdersFromCache() { _renderOrdersFromCacheInner(); try { pressDecorate(); } catch (e) { console.error(e); } }
+function _renderOrdersFromCacheInner() {
   const list = document.getElementById('ordersAdminList');
   if (!list) return;
   const { allRows, unreadByOrderId } = ordersAdminCache;
@@ -6764,7 +6836,7 @@ async function performGlobalOrderSearch() {
   document.getElementById('convertAllToArrivedBtn').classList.add('hidden');
   document.getElementById('ordersSearchClearBtn').classList.remove('hidden');
   try {
-    const snap = await getAllOrders();
+    const snap = await db.collection('orders').get();
     const qLower = qRaw.toLowerCase();
     const qDigits = qRaw.replace(/\D/g,'');
     const qIdMatch = qRaw.replace(/^#/,'').trim();
@@ -6793,7 +6865,7 @@ async function loadLibraryCustomers() {
   const list = document.getElementById('libraryCustomersList');
   list.innerHTML = '<p>جاري التحميل...</p>';
   try {
-    const snap = await getAllOrders();
+    const snap = await db.collection('orders').get();
     const byPhone = {};
     snap.docs.forEach(d => {
       const o = d.data();
@@ -7278,7 +7350,7 @@ async function khMsLoadOrders() {
   list.innerHTML = '<p class="loader">جاري التحميل...</p>';
   try {
     const [snap, booksSnap] = await Promise.all([
-      getAllOrders(),
+      db.collection('orders').get(),
       db.collection('books').where('teacherName', '==', name).get()
     ]);
     const shareById = {};
@@ -8265,7 +8337,7 @@ async function loadAdminTeacherStores() {
     // كل الطلبات غير الملغاة — نحسب المستحق حيّاً هنا (توصيل ذاتي = مستحق للمكتبة، توصيل المكتبة = مستحق للأستاذ)
     // بدل الاعتماد فقط على حقول محسوبة سلفاً كانت أحياناً ما تُحسب إلا بعد اكتمال الطلب، فتختفي الطلبات
     // "قيد التنفيذ" من هذي الشاشة رغم إنها فعلاً طلبات من متجر الأستاذ
-    const ordersSnap = await getAllOrders();
+    const ordersSnap = await db.collection('orders').get();
     const todayStart = new Date(); todayStart.setHours(0,0,0,0);
     const todayStartMs = todayStart.getTime();
     const selfOwed = {}, selfCount = {}, libOwed = {}, libCount = {}, todayCount = {};
@@ -9009,7 +9081,7 @@ async function loadTeacherEarningsAdmin() {
   if (!list) return;
   const teachersSnap = await db.collection('teachers').get();
   // نشمل كل الطلبات غير الملغاة (مو بس المكتملة) — عشان الطلبات "قيد التنفيذ" تظهر هي كمان
-  const ordersSnap = await getAllOrders();
+  const ordersSnap = await db.collection('orders').get();
   const relevantOrders = ordersSnap.docs.filter(d => { const o = d.data(); return computeEffectiveStatus(o) === 'completed' && !(o.fulfillment === 'teacher' && khOrderDeliveredBy(o) === 'teacher'); });
   const booksSnap = await db.collection('books').get();
   const bookInfoById = {};
@@ -9049,7 +9121,7 @@ async function settleTeacherEarnings(teacherName) {
   if (!confirm(`تأكيد إنك حاسبت الأستاذ ${teacherName} على كامل المبلغ المستحق؟`)) return;
   // نشمل كل الطلبات غير الملغاة (مو بس المكتملة) — الطلبات "قيد التنفيذ" اللي فيها ملازم لهذا الأستاذ
   // تدخل بالحساب هي كمان، ونحسب حصته حيّاً لو ما كانت محسوبة سلفاً
-  const ordersSnap = await getAllOrders();
+  const ordersSnap = await db.collection('orders').get();
   const relevant = ordersSnap.docs.filter(d => {
     const o = d.data();
     if (computeEffectiveStatus(o) !== 'completed') return false; // المستحق بس للطلبات الواصلة
@@ -9690,7 +9762,7 @@ async function loadTeacherBookletCustomers() {
     const booksSnap = await db.collection('books').where('teacherName','==', currentTeacher.name).get();
     const myBookIds = new Set(booksSnap.docs.map(d => d.id));
     if (myBookIds.size === 0) { list.innerHTML = '<div class="card"><p>لسا ما رفعت أي ملزمة.</p></div>'; return; }
-    const ordersSnap = await getAllOrders();
+    const ordersSnap = await db.collection('orders').get();
     const buyers = [];
     ordersSnap.docs.forEach(d => {
       const o = d.data();
@@ -9737,7 +9809,7 @@ async function loadTeacherOrders() {
     const teacherBookIds = new Set(booksSnap.docs.map(d => d.id));
     let libDocs = [];
     if (teacherBookIds.size > 0) {
-      const allOrdersSnap = await getAllOrders();
+      const allOrdersSnap = await db.collection('orders').get();
       libDocs = allOrdersSnap.docs.filter(d => {
         const o = d.data();
         if (o.fulfillment === 'teacher') return false;
@@ -9838,7 +9910,7 @@ async function loadTeacherOrdersByPeriod(period) {
     const teacherBookIds = new Set(booksSnap.docs.map(d => d.id));
     let libRows = [];
     if (teacherBookIds.size > 0) {
-      const allOrdersSnap = await getAllOrders();
+      const allOrdersSnap = await db.collection('orders').get();
       libRows = allOrdersSnap.docs.filter(d => {
         const o = d.data();
         if (o.fulfillment === 'teacher') return false; // هذي انحسبت أعلاه
@@ -11925,8 +11997,8 @@ setInterval(autoEscalateOrderStatuses, 120000); // كل دقيقتين: تحدي
 async function autoEscalateOrderStatuses() {
   if (!currentStaffRole) return; // نشغّلها فقط لما يكون هناك جلسة موظف/مشرف مسجّلة (صلاحيات الكتابة)
   try {
-    const snap = await getAllOrders();
-    for (const d of snap.docs.filter(x => ['pending','processing','delivering'].includes(x.data().status))) {
+    const snap = await db.collection('orders').where('status','in',['pending','processing','delivering']).get();
+    for (const d of snap.docs) {
       const o = d.data();
       if (o.fulfillment === 'teacher') continue; // الأستاذ يدير حالة طلبات متجره يدوياً بنفسه
       const effectiveStatus = computeEffectiveStatus(o);
@@ -12239,7 +12311,7 @@ function setAppIconBadge(count) {
 
 async function refreshBellBadge() {
   try {
-    const allOrdersSnap = await getAllOrders();
+    const allOrdersSnap = await db.collection('orders').get();
     const ordersSnap = { docs: allOrdersSnap.docs.filter(d => d.data().seenByStaff !== true), size: 0 };
     ordersSnap.size = ordersSnap.docs.length;
     const msgsSnap = await db.collection('messages').where('readByStaff','==', false).get();
@@ -12267,7 +12339,7 @@ async function openNotificationCenter() {
   const list = document.getElementById('notificationCenterList');
   list.innerHTML = '<p>جاري التحميل...</p>';
   try {
-    const allOrdersSnap = await getAllOrders();
+    const allOrdersSnap = await db.collection('orders').get();
     const ordersSnap = { docs: allOrdersSnap.docs.filter(d => d.data().seenByStaff !== true), size: 0 };
     ordersSnap.size = ordersSnap.docs.length;
     const msgsSnap = await db.collection('messages').where('readByStaff','==', false).get();
@@ -12346,7 +12418,7 @@ async function openNotificationItem(type, id, orderId, threadId) {
 // علّم كل الإشعارات الحالية كمقروءة الآن، وابدأ التتبع من هذي اللحظة فصاعداً
 async function markAllCurrentNotificationsReadNow() {
   try {
-    const allOrdersSnap = await getAllOrders();
+    const allOrdersSnap = await db.collection('orders').get();
     const ordersSnap = { docs: allOrdersSnap.docs.filter(d => d.data().seenByStaff !== true), size: 0 };
     ordersSnap.size = ordersSnap.docs.length;
     const msgsSnap = await db.collection('messages').where('readByStaff','==', false).get();

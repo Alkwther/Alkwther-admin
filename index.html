@@ -6557,6 +6557,7 @@ function pressCard(r, tab) {
     : empCx ? '' : (tab === 'arrived' || tab === 'cancelled') ? `<button class="small-btn" onclick="pressSet('${id}',null)">↩ إرجاع إلى قيد التوصيل</button>` : '';
   return `<div class="card" style="border-inline-start:5px solid #7c3aed;margin-bottom:10px;">
     <div style="display:inline-block;background:#ede9fe;color:#5b21b6;font-weight:bold;border-radius:8px;padding:4px 10px;font-size:13px;margin-bottom:8px;">📋 من برنامج الموظفين${o.enteredBy ? ' — أدخله: ' + pressEsc(o.enteredBy) : ''}${o.pressCode ? ' · رقم الطلب ' + pressEsc(o.pressCode) : ''}</div>
+    ${o.modonStatus ? `<div style="background:#f1f5f9;color:#1d4ed8;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">🚚 مدن: ${pressEsc(o.modonStatus)}${o.modonId ? ' <small>— رقم مدن ' + pressEsc(o.modonId) + '</small>' : ''}</div>` : ''}
     ${o.libProblem ? `<div style="background:#fee2e2;color:#991b1b;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">⚠️ مشكلة: ${pressEsc(o.libProblem)}${o.libProblemBy ? ' <small>— ' + pressEsc(o.libProblemBy) + '</small>' : ''}</div>` : ''}
     ${empCx ? `<div style="background:#f3f4f6;color:#374151;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">❌ ${o.returned ? 'راجع — سجّله برنامج الموظفين' : 'أُلغي من برنامج الموظفين قبل الإرسال'}</div>` : ''}
     ${o.libStatus === 'postponed' && o.postponedTo ? `<div style="background:#fef3c7;color:#92400e;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">⏸️ مؤجل إلى ${day(o.postponedTo)}</div>` : ''}
@@ -6641,7 +6642,23 @@ function showOrdersStatDrilldown(period, keepOpen) {
   box.classList.remove('hidden');
   if (!keepOpen) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
+// 🚚 مدن: الطلبات التي فيها ملازم وأكّدت مدن تسليمها تُحسب «واصلة» هنا (مع حساب أرباح الأساتذة)
+let modonFinAt = 0;
+async function modonFinalize() {
+  if (Date.now() - modonFinAt < 120000) return; modonFinAt = Date.now();
+  try {
+    const snap = await db.collection('orders').where('modonState', '==', 'delivered').get();
+    const now = Date.now();
+    for (const d of snap.docs) {
+      const o = d.data(); if (o.status === 'completed' || o.status === 'cancelled') continue;
+      const up = { status: 'completed', completedAt: now, completedBy: 'مدن' };
+      if (!o.teacherPayoutsComputed && typeof computeTeacherPayoutsForOrder === 'function') { up.teacherPayouts = await computeTeacherPayoutsForOrder(o); up.teacherPayoutsSettled = {}; up.teacherPayoutsComputed = true; }
+      await d.ref.update(up);
+    }
+  } catch (e) { console.warn('modonFinalize', e); }
+}
 function loadOrdersAdmin() {
+  modonFinalize();
   // أول مرة بس نفتح المستمع الحي؛ تبديل التبويبات بعدها يعيد الرسم من الذاكرة المخزّنة فوراً بدون ما يعيد الاتصال بقاعدة البيانات
   pressStart();
   if (ordersAdminUnsubscribe) { renderOrdersFromCache(); return; }
@@ -9075,8 +9092,9 @@ function renderOrderCard(id, o, unreadCount, mode) {
     : `<button class="small-btn" style="background:#25d366;color:#fff;" onclick="khWaVerify('${id}','${o.phone||''}')">✅ تأكيد واتساب</button>`;
   const khStoreName = o.fulfillmentTeacherName || ((o.items || []).find(it => it.teacherName) || {}).teacherName || '';
   const khStoreLabel = khStoreName ? `<div style="font-size:13px;font-weight:900;color:#b8862a;margin:0 0 6px;">🏪 متجر ${khStoreName}${o.fulfillment === 'teacher' ? ' — يوصّله الأستاذ' : ''}</div>` : '';
+  const modonTag0 = o => o && o.modonStatus ? `<div style="font-size:13px;font-weight:900;color:${o.modonState === 'delivered' ? '#047857' : o.modonState === 'returned' ? '#b42318' : o.modonState === 'problem' ? '#c2410c' : o.modonState === 'postponed' ? '#92400e' : '#1d4ed8'};background:#f1f5f9;border-radius:10px;padding:5px 10px;margin:0 0 6px;">🚚 مدن: ${o.modonStatus}<span style="display:block;font-weight:700;font-size:11.5px;color:#64748b;">رقم مدن ${o.modonId || ''}${o.modonAt ? ' · ' + new Date(o.modonAt).toLocaleString('ar-IQ', { day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}${o.modonState === 'delivered' && o.status !== 'completed' && o.status !== undefined && o.source !== 'press' ? ' · سيُحسب واصلاً تلقائياً' : ''}</span></div>` : '';
   const pmTag = o.source === 'promoter' ? `<div style="font-size:13px;font-weight:900;color:#0b1a33;background:#fbf5e6;border:1px solid #e7c87a;border-radius:10px;padding:5px 10px;margin:0 0 6px;">🎯 مروّج: ${o.promoterName || ''}${o.promoterApp ? ' — من برنامج طلبات الكوثر' : ''}<span style="display:block;font-weight:700;font-size:12px;color:#0f9d6e;">ربح المروّج ${(+o.promoterShareAmount || 0).toLocaleString('en-US')} د.ع${o.libraryTotal ? ` · سعر المكتبة مع التوصيل ${(+o.libraryTotal).toLocaleString('en-US')}` : ''}</span></div>` : '';
-  return `<div class="admin-list-item" style="flex-direction:column;align-items:stretch;${cardStyle}">${khStoreLabel}${pmTag}
+  return `<div class="admin-list-item" style="flex-direction:column;align-items:stretch;${cardStyle}">${khStoreLabel}${pmTag}${modonTag0(o)}
       <div style="margin-bottom:6px;${textColor}">
         ${isNew ? '<span style="background:#dc2626;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">🆕 جديد</span> ' : ''}
         ${o.customerId ? `<span style="background:#0e6fa8;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">🪪 رقم الزبون: ${o.customerId}</span> ` : ''}

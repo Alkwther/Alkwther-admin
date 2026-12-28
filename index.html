@@ -2077,7 +2077,7 @@ main{max-width:560px;margin:0 auto;padding:20px 14px 100px;}#screen-textbooks /*
         </div>
         <div class="admin-menu-item" data-section="library-promoter-orders">
           <div class="admin-menu-icon"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="28" cy="36" r="24" fill="url(#khgGold)"/><circle cx="28" cy="36" r="17" fill="#1d3461"/><circle cx="28" cy="36" r="10" fill="#fff4d6"/><circle cx="28" cy="36" r="4" fill="#e8533f"/><path d="M28 36L54 10" stroke="#fff4d6" stroke-width="3" stroke-linecap="round"/><path d="M50 6l8-2-2 8-6 0z" fill="#fff4d6"/></svg></div>
-          <div class="admin-menu-text"><b>طلبات المروجين <span id="promoterOrdersBadge" class="hidden" style="background:#dc2626;color:#fff;border-radius:10px;padding:2px 9px;font-size:12px;margin-inline-start:6px;">0</span></b><span>أشخاص يبعثون طلبات من كل المحافظات — لكل مروّج حصته ورابط متابعة</span></div>
+          <div class="admin-menu-text"><b>طلبات المروجين <span id="promoterOrdersBadge" class="hidden" style="background:#dc2626;color:#fff;border-radius:10px;padding:2px 9px;font-size:12px;margin-inline-start:6px;">0</span></b><span>برنامج «طلبات الكوثر»: حسابات المروجين، أسعارهم الخاصة، أرباحهم والتحاسب</span></div>
           <div class="admin-menu-arrow"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></div>
         </div>
         <div class="admin-menu-item" data-section="library-customer-chats">
@@ -2157,6 +2157,7 @@ main{max-width:560px;margin:0 auto;padding:20px 14px 100px;}#screen-textbooks /*
 
       <div class="admin-section hidden" data-section="library-promoter-orders">
         <button class="btn secondary admin-back-btn" data-back-to="library-hub">← رجوع للمكتبة</button>
+        <div id="pmBox"></div>
 
         <div class="card" style="border-inline-start:4px solid #0e6fa8;">
           <h3>📊 طلبات مروّج معيّن</h3>
@@ -6446,7 +6447,7 @@ function computeEffectiveStatus(order) {
     // طلب دخل مرحلة "قيد التوصيل" (يدوياً أو تلقائياً) — ما نرجّعه أبداً لـ"قيد التنفيذ"،
     // الشي الوحيد اللي يصير له تلقائياً هو الإتمام بعد 48 ساعة من دخوله هذي المرحلة (أو التحويل اليدوي/الجماعي)
     const FORTY_EIGHT_HOURS = 48 * 60 * 60 * 1000;
-    if (order.deliveringAt && (Date.now() - order.deliveringAt) >= FORTY_EIGHT_HOURS) return 'completed';
+    if (order.source !== 'promoter' && order.deliveringAt && (Date.now() - order.deliveringAt) >= FORTY_EIGHT_HOURS) return 'completed'; // طلبات المروجين: لا تتحول تلقائياً — الموظف أو المدير يحدد «تم التوصيل»
     return 'delivering';
   }
 
@@ -7550,7 +7551,7 @@ document.querySelector('.admin-menu-item[data-section="my-stores"]').addEventLis
 
 
 document.querySelector('.admin-menu-item[data-section="library-external-orders"]').addEventListener('click', () => loadExtOrdersList());
-document.querySelector('.admin-menu-item[data-section="library-promoter-orders"]').addEventListener('click', () => { loadPoOrdersList(); loadPromoterNamesDatalist(); });
+document.querySelector('.admin-menu-item[data-section="library-promoter-orders"]').addEventListener('click', () => { pmLoad(); loadPoOrdersList(); loadPromoterNamesDatalist(); });
 
 // ---------- طلبات خارجية (واتساب / فيسبوك / إنستغرام) ----------
 // إذا كتب الموظف رقم زبون سبق وطلب، نوريه طلباته القديمة فوراً قبل ما يكمل — يفيده يعرف الزبون ويتأكد من عنوانه
@@ -7940,6 +7941,308 @@ async function loadPoOrdersList() {
       '</div>';
     }).join('');
   } catch(e) { console.error(e); list.innerHTML = '<p style="color:#b91c1c;">تعذّر التحميل.</p>'; }
+}
+
+
+// ═════════ 🎯 برنامج «طلبات الكوثر» — إدارة المروجين (حسابات، أسعار خاصة، أرباح، تحاسب) ═════════
+// المروّج يدخل من برنامج مستقل باليوزر والباسورد، ويرى أسعاره الخاصة لحظياً، وطلباته تصل هنا إلى «جديدة» وإلى برنامج الموظفين
+const PM_APP_URL = 'https://alkwther.github.io/Kawthar-Orders/';
+const PM_DOMAIN = 'kawthar-promoters.app';
+const PM = { on: false, list: {}, orders: {}, setl: {}, cat: null, open: null, tab: 'orders', unsub: [] };
+const pmEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pmFmt = n => (Math.round(+n || 0)).toLocaleString('en-US');
+const pmMs = v => v && typeof v === 'object' ? (v.toMillis ? v.toMillis() : (v.seconds ? v.seconds * 1000 : 0)) : (+v || 0);
+const pmIsAdmin = () => typeof currentStaffRole === 'undefined' || currentStaffRole === 'admin';
+function pmPhone(p) { let d = toEnglishDigits(String(p || '')).replace(/\D/g, ''); if (!d) return ''; if (d.startsWith('00964')) d = d.slice(5); else if (d.startsWith('964')) d = d.slice(3); if (!d.startsWith('0')) d = '0' + d; return d; }
+function pmSt(o) { try { return computeEffectiveStatus(o); } catch (e) { return o.status || 'pending'; } }
+const PM_ST = { pending: ['بانتظار الإدخال', '#475569', '#f1f3f7'], processing: ['قيد التجهيز', '#1d4ed8', '#eaf1fe'], delivering: ['قيد التوصيل', '#9a5b0b', '#fdf4e3'], completed: ['تم التسليم', '#047857', '#e8f7f1'], cancelled: ['ملغى', '#b42318', '#fdecea'] };
+function pmPill(s) { const x = PM_ST[s] || PM_ST.pending; return `<span class="pm-pill" style="color:${x[1]};background:${x[2]}">${x[0]}</span>`; }
+const PM_IC = {
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  msg: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>', tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  pkg: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
+  key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>', chev: '<path d="m15 18-6-6 6-6"/>', receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 17.5v-11"/>',
+  truck: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2M15 18H9M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+  trash: '<path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2"/>', trend: '<path d="M22 7 13.5 15.5 8.5 10.5 2 17M16 7h6v6"/>'
+};
+const pmI = (n, s) => `<svg class="pm-ic" style="width:${s || 18}px;height:${s || 18}px" viewBox="0 0 24 24">${PM_IC[n] || ''}</svg>`;
+
+function pmCss() {
+  if (document.getElementById('pmCss')) return;
+  const st = document.createElement('style'); st.id = 'pmCss';
+  st.textContent = `.pm-ic{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none}
+.pm-wrap{background:linear-gradient(135deg,#0b1a33,#16305e);color:#fff;border-radius:20px;padding:16px;margin:0 0 14px;box-shadow:0 10px 28px rgba(11,26,51,.22)}
+.pm-wrap h3{margin:0;color:#fff;font-size:17px;display:flex;align-items:center;gap:8px}.pm-wrap p{color:#b9c6df;margin:4px 0 12px;font-size:13px}
+.pm-link{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:8px 10px;font-size:12.5px;direction:ltr;color:#e7c87a;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pm-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.pm-b{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;border-radius:12px;font-weight:700;font-size:14px;border:0;cursor:pointer;font-family:inherit;padding:0 12px}
+.pm-b.gold{background:linear-gradient(180deg,#d8b260,#c39a3f);color:#1b1405}.pm-b.glass{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.18)}
+.pm-b.navy{background:#0b1a33;color:#fff}.pm-b.line{background:#fff;color:#0f172a;border:1.5px solid #e5e7eb}.pm-b.ok{background:#0f9d6e;color:#fff}.pm-b.red{background:#fdecea;color:#b42318}.pm-b.sm{min-height:36px;font-size:13px;border-radius:10px}
+.pm-b[disabled]{opacity:.55;pointer-events:none}
+.pm-row{display:flex;align-items:center;gap:12px;background:#fff;border-radius:16px;padding:12px 14px;margin-bottom:8px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 6px 18px rgba(15,23,42,.06);cursor:pointer;border:1px solid #eef0f4}
+.pm-av{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#d8b260,#b88a33);color:#1b1405;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px;flex:none}
+.pm-av.off{background:#e5e7eb;color:#6b7280}
+.pm-row .tx{flex:1;min-width:0}.pm-row .tx b{display:block;color:#0f172a;font-size:15px}.pm-row .tx span{display:block;color:#64748b;font-size:12.5px}
+.pm-row .amt{text-align:end}.pm-row .amt b{display:block;color:#0f9d6e;font-size:15px}.pm-row .amt span{font-size:11.5px;color:#94a3b8}
+.pm-ov{position:fixed;inset:0;z-index:9999;background:rgba(9,15,30,.55);display:flex;align-items:flex-end;justify-content:center}
+.pm-sh{background:#f6f7fa;width:100%;max-width:640px;max-height:94vh;overflow:auto;border-radius:24px 24px 0 0;padding:10px 14px 24px;font-family:inherit;color:#0f172a;animation:pmUp .25s ease}
+@keyframes pmUp{from{transform:translateY(30%)}}
+.pm-hd{display:flex;align-items:center;gap:10px;margin:4px 2px 12px}.pm-hd h3{flex:1;margin:0;font-size:18px;color:#0f172a}
+.pm-x{width:36px;height:36px;border-radius:12px;background:#e9ecf2;display:flex;align-items:center;justify-content:center;border:0;cursor:pointer;color:#475569}
+.pm-card{background:#fff;border-radius:16px;padding:14px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.pm-card h4{margin:0 0 10px;font-size:15px;color:#0f172a;display:flex;align-items:center;gap:6px}
+.pm-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:#e9ecf2;border-radius:14px;padding:4px;margin-bottom:12px}
+.pm-tabs button{border:0;background:transparent;border-radius:10px;padding:9px 4px;font-weight:700;font-size:13px;color:#475569;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:5px}
+.pm-tabs button.on{background:#fff;color:#0b1a33;box-shadow:0 2px 8px rgba(15,23,42,.08)}
+.pm-met{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px}
+.pm-met div{background:#fff;border-radius:14px;padding:10px;text-align:center}.pm-met span{display:block;font-size:11.5px;color:#64748b}.pm-met b{font-size:16px;color:#0f172a}
+.pm-met div.g b{color:#0f9d6e}
+.pm-f label{display:block;font-size:12.5px;font-weight:700;color:#475569;margin:8px 0 5px}
+.pm-f input{width:100%;box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:12px;padding:11px 12px;font-size:15px;font-family:inherit;background:#fbfbfd;margin:0}
+.pm-f input:focus{outline:0;border-color:#c9a14a;background:#fff}
+.pm-pr{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #f1f2f5}.pm-pr:first-of-type{border-top:0}
+.pm-pr .tx{flex:1;min-width:0;font-size:14px;font-weight:600}.pm-pr .tx span{display:block;font-size:11.5px;color:#94a3b8;font-weight:500}
+.pm-pr input{width:104px;flex:none;border:1.5px solid #e5e7eb;border-radius:10px;padding:8px 10px;font-size:14.5px;font-weight:700;text-align:center;direction:ltr;font-family:inherit;background:#fbfbfd}
+.pm-pr input:not(:placeholder-shown){border-color:#c9a14a;background:#fbf5e6}
+.pm-gh{font-size:12px;font-weight:800;color:#94a3b8;margin:12px 0 2px}
+.pm-o{border-top:1px solid #f1f2f5;padding:10px 0}.pm-o:first-child{border-top:0}
+.pm-o .h{display:flex;align-items:center;gap:8px}.pm-o .h b{flex:1;font-size:14.5px}
+.pm-o .s{font-size:12.5px;color:#64748b;margin-top:3px;display:flex;justify-content:space-between;gap:8px}
+.pm-pill{font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.pm-note{background:#eaf1fe;color:#1e40af;border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.6;margin-bottom:10px}
+.pm-msg{font-size:13px;margin-top:8px}.pm-msg.bad{color:#b42318}.pm-msg.ok{color:#047857}
+.pm-sw{display:flex;align-items:center;justify-content:space-between;padding:8px 0}
+.pm-tg{width:50px;height:30px;border-radius:15px;background:#d1d5db;position:relative;border:0;cursor:pointer;transition:.2s;flex:none}
+.pm-tg:after{content:"";position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.pm-tg.on{background:#0f9d6e}.pm-tg.on:after{right:23px}
+.pm-cred{background:#0b1a33;color:#fff;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.9;white-space:pre-wrap;direction:rtl}
+.pm-cred b{color:#e7c87a;direction:ltr;unicode-bidi:isolate}`;
+  document.head.appendChild(st);
+}
+
+// ── تحميل حي ──
+function pmLoad() {
+  pmCss();
+  if (!PM.on) {
+    PM.on = true;
+    PM.unsub.push(db.collection('promoters').onSnapshot(sn => { const m = {}; sn.docs.forEach(d => m[d.id] = { id: d.id, ...d.data() }); PM.list = m; pmRender(); pmRefreshOpen(); }, e => { console.error('promoters', e); pmRender(e); }));
+    PM.unsub.push(db.collection('orders').where('promoterApp', '==', true).onSnapshot(sn => { const m = {}; sn.docs.forEach(d => { const x = d.data(); m[d.id] = { id: d.id, ...x, createdAt: pmMs(x.createdAt) }; }); PM.orders = m; pmRender(); pmRefreshOpen(); }, e => console.error('pm orders', e)));
+    PM.unsub.push(db.collection('settlements').where('type', '==', 'promoter').onSnapshot(sn => { const m = {}; sn.docs.forEach(d => m[d.id] = { id: d.id, ...d.data() }); PM.setl = m; pmRefreshOpen(); }, e => console.error('pm setl', e)));
+  }
+  pmRender();
+}
+function pmOrdersOf(pid) { return Object.values(PM.orders).filter(o => o.promoterId === pid).sort((a, b) => b.createdAt - a.createdAt); }
+function pmTotals(pid) {
+  let owed = 0, pipe = 0, earned = 0, cnt = 0, owedN = 0;
+  pmOrdersOf(pid).forEach(o => { const s = pmSt(o), p = +o.promoterShareAmount || 0; if (s === 'cancelled') return; cnt++; if (s === 'completed') { earned += p; if (!o.promoterShareSettled) { owed += p; owedN++; } } else pipe += p; });
+  const paid = Object.values(PM.setl).filter(x => x.promoterId === pid).reduce((s, x) => s + (+x.amount || 0), 0);
+  return { owed, owedN, pipe, earned, cnt, paid };
+}
+function pmRender(err) {
+  const box = document.getElementById('pmBox'); if (!box) return;
+  const L = Object.values(PM.list).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const adm = pmIsAdmin();
+  box.innerHTML = `<div class="pm-wrap"><h3>${pmI('share', 20)} برنامج «طلبات الكوثر» للمروجين</h3>
+    <p>المروّج يدخل باليوزر والباسورد، يضيف طلباته بنفسه، ويرى أسعاره الخاصة وأرباحه لحظياً</p>
+    <div class="pm-link">${pmEsc(PM_APP_URL)}</div>
+    <div class="pm-btns"><button class="pm-b gold" onclick="pmShareApp()">${pmI('share')} مشاركة الرابط</button>${adm ? `<button class="pm-b glass" onclick="pmNewSheet()">${pmI('plus')} مروّج جديد</button>` : `<button class="pm-b glass" onclick="pmCopy(PM_APP_URL,'تم نسخ الرابط')">${pmI('copy')} نسخ الرابط</button>`}</div></div>
+    ${err ? `<div class="pm-note" style="background:#fdecea;color:#b42318">تعذر تحميل المروجين — تأكد من تحديث قواعد Firestore (promoters)</div>` : ''}
+    ${L.length ? L.map(p => { const t = pmTotals(p.id); return `<div class="pm-row" onclick="pmOpen('${p.id}')"><div class="pm-av ${p.active === false ? 'off' : ''}">${pmEsc(String(p.name || 'م').trim().charAt(0))}</div>
+      <div class="tx"><b>${pmEsc(p.name)}${p.active === false ? ' <small style="color:#b42318">· موقوف</small>' : ''}</b><span>@${pmEsc(p.username)} · ${t.cnt} طلب · توصيل ${pmFmt(p.deliveryFee)}</span></div>
+      <div class="amt"><b>${pmFmt(t.owed)}</b><span>مستحق له</span></div>${pmI('chev', 16)}</div>`; }).join('') : `<div class="pm-note">لا يوجد مروّجون بعد — اضغط «مروّج جديد» لإنشاء حساب وإرسال الرابط له</div>`}`;
+}
+function pmCopy(t, m) { const done = () => alert(m || 'تم النسخ ✅'); if (navigator.clipboard) navigator.clipboard.writeText(t).then(done).catch(() => { prompt('انسخ النص:', t); }); else prompt('انسخ النص:', t); }
+function pmShareText(p, pw) {
+  return `أهلاً ${p ? p.name : ''} 🌸\nهذا رابط برنامج «طلبات الكوثر» الخاص بالمروجين:\n${PM_APP_URL}\n` + (p ? `\nاسم المستخدم: ${p.username}\n${pw ? 'كلمة المرور: ' + pw : 'كلمة المرور: نفس كلمة المرور السابقة'}\n` : '') + `\nافتح الرابط وثبّته على هاتفك كبرنامج، ثم ادخل وأضف طلباتك — تشوف أسعارك وأرباحك مباشرة.\n— مكتبة الكوثر`;
+}
+async function pmShareApp() {
+  const text = pmShareText(null);
+  if (navigator.share) { try { await navigator.share({ title: 'طلبات الكوثر', text, url: PM_APP_URL }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  pmCopy(text, 'تم نسخ رسالة الرابط ✅ — الصقها للمروّج');
+}
+function pmSheet(html) { pmCloseSheet(); const d = document.createElement('div'); d.className = 'pm-ov'; d.id = 'pmOv'; d.onclick = e => { if (e.target === d) pmCloseSheet(); }; d.innerHTML = `<div class="pm-sh">${html}</div>`; document.body.appendChild(d); }
+function pmCloseSheet() { const d = document.getElementById('pmOv'); if (d) d.remove(); PM.open = null; }
+const pmHead = t => `<div class="pm-hd"><h3>${t}</h3><button class="pm-x" onclick="pmCloseSheet()" aria-label="إغلاق">${pmI('x')}</button></div>`;
+function pmMsg(id, t, ok) { const e = document.getElementById(id); if (e) { e.textContent = t; e.className = 'pm-msg ' + (ok ? 'ok' : 'bad'); } }
+function pmGenPw() { const c = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < 8; i++) s += c[Math.floor(Math.random() * c.length)]; return s; }
+
+// ── مروّج جديد ──
+function pmNewSheet() {
+  if (!pmIsAdmin()) return alert('إنشاء المروجين للمشرف الرئيسي فقط');
+  pmSheet(`${pmHead('مروّج جديد')}<div class="pm-card pm-f">
+    <label>اسم المروّج</label><input id="pmN" placeholder="الاسم الكامل">
+    <label>رقم الهاتف</label><input id="pmP" inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr">
+    <label>اسم المستخدم (إنكليزي — للدخول)</label><input id="pmU" dir="ltr" autocapitalize="none" placeholder="ali" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9._-]/g,'')">
+    <label>كلمة المرور</label><div style="display:flex;gap:6px"><input id="pmW" dir="ltr" value="${pmGenPw()}"><button class="pm-b line sm" type="button" onclick="document.getElementById('pmW').value=pmGenPw()">توليد</button></div>
+    <label>أجور التوصيل لهذا المروّج (د.ع)</label><input id="pmD" inputmode="numeric" dir="ltr" value="5000">
+    <div id="pmNm" class="pm-msg"></div>
+    <button class="pm-b navy" id="pmNb" style="width:100%;margin-top:12px" onclick="pmCreate()">${pmI('check')} إنشاء الحساب</button></div>
+    <div class="pm-note">بعد الإنشاء تحدد أسعاره الخاصة من تبويب «الأسعار». أي مادة لا تحدد لها سعراً تظهر له بسعر المكتبة العادي.</div>`);
+}
+async function pmCreate() {
+  const name = document.getElementById('pmN').value.trim(), phone = pmPhone(document.getElementById('pmP').value), username = document.getElementById('pmU').value.trim().toLowerCase(),
+    pw = document.getElementById('pmW').value.trim(), deliveryFee = +toEnglishDigits(document.getElementById('pmD').value).replace(/\D/g, '') || 0;
+  if (!name) return pmMsg('pmNm', 'اكتب اسم المروّج');
+  if (!/^07\d{9}$/.test(phone)) return pmMsg('pmNm', 'رقم الهاتف غير صحيح (07xxxxxxxxx)');
+  if (!/^[a-z0-9._-]{3,30}$/.test(username)) return pmMsg('pmNm', 'اسم المستخدم: 3 أحرف إنكليزية أو أرقام على الأقل');
+  if (pw.length < 6) return pmMsg('pmNm', 'كلمة المرور 6 أحرف على الأقل');
+  if (Object.values(PM.list).some(p => p.username === username)) return pmMsg('pmNm', 'اسم المستخدم مستخدم لمروّج آخر');
+  const b = document.getElementById('pmNb'); b.disabled = true; b.textContent = '⏳ جارٍ الإنشاء…';
+  try {
+    const sa = getSecondaryAuth(); const cr = await sa.createUserWithEmailAndPassword(username + '@' + PM_DOMAIN, pw); const uid = cr.user.uid; await sa.signOut().catch(() => { });
+    const pid = 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const p = { uid, name, phone, username, pw, active: true, deliveryFee, prices: {}, createdAt: Date.now(), createdBy: (typeof currentStaffName !== 'undefined' && currentStaffName) || 'المشرف' };
+    await db.collection('promoters').doc(pid).set(p);
+    pmCredSheet({ id: pid, ...p }, pw, true);
+  } catch (e) {
+    console.error(e); b.disabled = false; b.innerHTML = pmI('check') + ' إنشاء الحساب';
+    pmMsg('pmNm', e.code === 'auth/email-already-in-use' ? 'اسم المستخدم محجوز — اختر اسماً آخر' : e.code === 'permission-denied' ? 'لا توجد صلاحية — حدّث قواعد Firestore أولاً' : 'تعذر الإنشاء: ' + (e.message || ''));
+  }
+}
+function pmCredSheet(p, pw, isNew) {
+  pw = pw || (p && p.pw) || null;
+  PM.cred = { p: { id: p.id, name: p.name, username: p.username, phone: p.phone }, pw: pw || null };
+  const text = pmShareText(PM.cred.p, PM.cred.pw);
+  pmSheet(`${pmHead(isNew ? '✅ تم إنشاء الحساب' : 'بيانات الدخول')}
+    <div class="pm-cred">اسم المستخدم: <b>${pmEsc(p.username)}</b>\n${pw ? `كلمة المرور: <b>${pmEsc(pw)}</b>` : 'كلمة المرور: كما هي'}\nالرابط: <b>${pmEsc(PM_APP_URL)}</b></div>
+    <div class="pm-note" style="margin-top:10px">تقدر ترسل بيانات الدخول للمروّج مرة ثانية أي وقت من صفحته ← تبويب «الحساب» ← «إرسال بيانات الدخول».</div>
+    <div class="pm-btns" style="margin-top:10px"><a class="pm-b ok" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/964${pmEsc(String(p.phone || '').slice(1))}?text=${encodeURIComponent(text)}">${pmI('msg')} واتساب المروّج</a>
+    <button class="pm-b line" onclick="pmShareCred()">${pmI('share')} مشاركة</button></div>
+    <button class="pm-b line" style="width:100%;margin-top:8px" onclick="pmCopy(pmShareText(PM.cred.p,PM.cred.pw),'تم نسخ الرسالة ✅')">${pmI('copy')} نسخ الرسالة</button>
+    <button class="pm-b navy" style="width:100%;margin-top:8px" onclick="pmOpen('${p.id}','prices')">${pmI('tag')} ${isNew ? 'تحديد أسعاره الآن' : 'فتح صفحة المروّج'}</button>`);
+}
+async function pmShareCred() { const c = PM.cred; if (!c) return; const text = pmShareText(c.p, c.pw); if (navigator.share) { try { await navigator.share({ title: 'طلبات الكوثر', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } } pmCopy(text, 'تم نسخ الرسالة ✅'); }
+
+// ── صفحة المروّج ──
+function pmOpen(pid, tab) { const p = PM.list[pid]; if (!p) return; PM.open = pid; PM.tab = tab || 'orders'; if (!pmIsAdmin() && PM.tab !== 'orders') PM.tab = 'orders'; pmDraw(); }
+function pmRefreshOpen() { if (!PM.open || !document.getElementById('pmOv')) return; if (PM.tab === 'prices') return; pmDraw(); }
+function pmDraw() {
+  const pid = PM.open, p = PM.list[pid]; if (!p) return pmCloseSheet(); const adm = pmIsAdmin(); const sc = (document.querySelector('.pm-sh') || {}).scrollTop || 0;
+  const tabs = [['orders', 'الطلبات والأرباح', 'wallet'], ['prices', 'الأسعار', 'tag'], ['acc', 'الحساب', 'user']];
+  let body = PM.tab === 'prices' ? pmPricesHtml(p) : PM.tab === 'acc' ? pmAccHtml(p) : pmOrdersHtml(p);
+  pmSheet(`${pmHead(pmEsc(p.name) + (p.active === false ? ' <small style="color:#b42318;font-size:13px">· موقوف</small>' : ''))}
+    ${adm ? `<div class="pm-tabs">${tabs.map(([k, l, i]) => `<button class="${PM.tab === k ? 'on' : ''}" onclick="PM.tab='${k}';pmDraw()">${pmI(i, 16)} ${l}</button>`).join('')}</div>` : ''}${body}`);
+  PM.open = pid; const sh = document.querySelector('.pm-sh'); if (sh) sh.scrollTop = sc;
+  if (PM.tab === 'prices') pmLoadCat();
+}
+function pmOrdersHtml(p) {
+  const t = pmTotals(p.id), L = pmOrdersOf(p.id), H = Object.values(PM.setl).filter(x => x.promoterId === p.id).sort((a, b) => pmMs(b.createdAt) - pmMs(a.createdAt));
+  return `<div class="pm-met"><div class="g"><span>مستحق له الآن</span><b>${pmFmt(t.owed)}</b></div><div><span>في الطريق</span><b>${pmFmt(t.pipe)}</b></div><div><span>استلمه سابقاً</span><b>${pmFmt(t.paid)}</b></div></div>
+    ${pmIsAdmin() ? `<button class="pm-b ok" style="width:100%;margin-bottom:10px" ${t.owed > 0 ? '' : 'disabled'} onclick="pmSettle('${p.id}')">${pmI('check')} تم التحاسب ${t.owed > 0 ? `— ${pmFmt(t.owed)} د.ع (${t.owedN} طلب)` : '(لا يوجد مبلغ مستحق)'}</button>` : ''}
+    <div class="pm-card"><h4>${pmI('pkg')} طلباته (${L.length})</h4>${L.length ? L.slice(0, 120).map(o => { const s = pmSt(o); return `<div class="pm-o"><div class="h"><b>${pmEsc(o.studentName)}</b>${pmPill(s)}</div>
+      <div class="s"><span>${formatOrderTime(o.createdAt)}${o.pressCode ? ' · رقم ' + pmEsc(o.pressCode) : ''} · ${pmEsc(o.province || '')}</span><span>الزبون ${pmFmt(o.customerPrice || o.totalPrice)}</span></div>
+      <div class="s"><span>المكتبة ${pmFmt(o.libraryTotal || ((+o.subtotal || 0) + (+o.deliveryFee || 0)))} (مع التوصيل)</span><span style="color:${s === 'cancelled' ? '#94a3b8' : '#0f9d6e'};font-weight:700">ربحه ${pmFmt(o.promoterShareAmount)}${s === 'completed' ? (o.promoterShareSettled ? ' ✓ مُستلم' : ' · مستحق') : ''}</span></div></div>`; }).join('') : '<div style="color:#94a3b8;font-size:13px">لا توجد طلبات بعد</div>'}</div>
+    <div class="pm-card"><h4>${pmI('receipt')} سجل التحاسب (${H.length})</h4>${H.length ? H.map(x => `<div class="pm-o"><div class="h"><b>${pmFmt(x.amount)} د.ع</b><span style="font-size:12.5px;color:#64748b">${formatOrderTime(pmMs(x.createdAt))}</span></div><div class="s"><span>${x.orderCount || 0} طلب</span><span>${pmEsc(x.by || '')}</span></div></div>`).join('') : '<div style="color:#94a3b8;font-size:13px">لم يتم التحاسب بعد</div>'}</div>`;
+}
+async function pmSettle(pid) {
+  const p = PM.list[pid]; const L = pmOrdersOf(pid).filter(o => pmSt(o) === 'completed' && !o.promoterShareSettled); const amount = L.reduce((s, o) => s + (+o.promoterShareAmount || 0), 0);
+  if (!L.length) return alert('لا يوجد مبلغ مستحق');
+  if (!confirm(`تأكيد التحاسب مع ${p.name}\nالمبلغ: ${pmFmt(amount)} د.ع (${L.length} طلب)\nالتاريخ: ${new Date().toLocaleDateString('ar-IQ')}`)) return;
+  try {
+    const ref = db.collection('settlements').doc(); const now = Date.now();
+    const b = db.batch();
+    L.forEach(o => b.update(db.collection('orders').doc(o.id), { promoterShareSettled: true, promoterSettledAt: now, promoterSettlementId: ref.id }));
+    b.set(ref, { type: 'promoter', promoterId: pid, promoterName: p.name, amount, orderCount: L.length, orderIds: L.map(o => o.id), createdAt: now, by: (typeof currentStaffName !== 'undefined' && currentStaffName) || 'المشرف', source: 'promoterApp' });
+    await b.commit(); alert(`تم التحاسب ✅ — ${pmFmt(amount)} د.ع`);
+  } catch (e) { console.error(e); alert('تعذر الحفظ: ' + (e.message || '')); }
+}
+
+// ── الأسعار الخاصة ──
+async function pmLoadCat(force) {
+  if (PM.cat && !force) return pmFillPrices();
+  try {
+    const [g, s, n, w, pr] = await Promise.all([db.collection('textbookGrades').get(), db.collection('textbookSubjects').get(), db.collection('notebooks').get(), db.collection('workbooks').get(), db.collection('settings').doc('textbookPricing').get()]);
+    const m = sn => { const o = {}; sn.docs.forEach(d => o[d.id] = d.data()); return o; };
+    PM.cat = { grades: m(g), subjects: m(s), nb: m(n), wb: m(w), pricing: pr.exists ? pr.data() : {} };
+    pmFillPrices();
+  } catch (e) { console.error(e); const b = document.getElementById('pmPrBody'); if (b) b.innerHTML = '<div class="pm-note" style="background:#fdecea;color:#b42318">تعذر تحميل المواد</div>'; }
+}
+function pmLibPrice(k, id) {
+  const c = PM.cat, pr = c.pricing || {};
+  if (k === 'pkg') { const g = c.grades[id]; return g ? (+({ primary: 20000, middle: 24000, secondary: 28000, ...(pr.stagePkgPrices || {}) }[g.stage]) || 20000) : 0; }
+  if (k === 'subj') { const s = c.subjects[id]; return s ? (+s.price > 0 ? +s.price : (+pr.tier1Price || 4000)) : 0; }
+  const x = (c[k] || {})[id]; return x ? +x.price || 0 : 0;
+}
+function pmPricesHtml(p) {
+  return `<div class="pm-card pm-f"><h4>${pmI('truck')} أجور التوصيل لهذا المروّج</h4><input id="pmDel" inputmode="numeric" dir="ltr" value="${+p.deliveryFee || 0}"></div>
+    <div class="pm-note">اكتب سعر المروّج لكل مادة. الخانة الفارغة = سعر المكتبة العادي (يظهر رمادياً). أي تغيير يظهر عند المروّج فوراً بعد الحفظ.</div>
+    <div class="pm-card" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font-size:13px;font-weight:700;flex:1 1 100%">تعديل سريع لكل المواد</span>
+      <input id="pmBulk" inputmode="numeric" dir="ltr" placeholder="المبلغ" style="width:90px;border:1.5px solid #e5e7eb;border-radius:10px;padding:8px;font-family:inherit">
+      <button class="pm-b line sm" onclick="pmBulk(-1)">خصم من سعر المكتبة</button><button class="pm-b line sm" onclick="pmBulk(1)">زيادة</button><button class="pm-b line sm" onclick="pmBulk(0)">تفريغ الكل</button></div>
+    <div id="pmPrBody"><div class="pm-card" style="text-align:center;color:#94a3b8">جارٍ تحميل المواد…</div></div>
+    <div id="pmPm" class="pm-msg"></div>
+    <div style="position:sticky;bottom:-24px;background:#f6f7fa;padding:10px 0 4px"><button class="pm-b navy" id="pmPs" style="width:100%" onclick="pmSavePrices()">${pmI('check')} حفظ الأسعار</button></div>`;
+}
+function pmFillPrices() {
+  const body = document.getElementById('pmPrBody'), p = PM.list[PM.open]; if (!body || !p || !PM.cat) return;
+  const c = PM.cat, P = p.prices || {}, val = (k, id) => { const v = (P[k] || {})[id]; return v != null && +v > 0 ? +v : ''; };
+  const row = (k, id, name, sub) => `<div class="pm-pr"><div class="tx">${pmEsc(name)}<span>${pmEsc(sub)} · المكتبة ${pmFmt(pmLibPrice(k, id))}</span></div><input data-k="${k}" data-id="${pmEsc(id)}" inputmode="numeric" placeholder="${pmFmt(pmLibPrice(k, id))}" value="${val(k, id)}"></div>`;
+  const grades = Object.entries(c.grades).map(([id, g]) => ({ id, ...g })).sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  const stg = { primary: 'الابتدائية', middle: 'المتوسطة', secondary: 'الإعدادية' };
+  let h = `<div class="pm-card"><h4>📦 البكجات (حسب الصف)</h4>${grades.map(g => row('pkg', g.id, 'بكج ' + g.name, stg[g.stage] || '')).join('')}</div>`;
+  h += `<div class="pm-card"><h4>📗 الكتب المفردة</h4>${grades.map(g => { const S = Object.entries(c.subjects).filter(([, s]) => s.gradeId === g.id); return S.length ? `<div class="pm-gh">${pmEsc(g.name)}</div>${S.map(([id, s]) => row('subj', id, s.name, g.name)).join('')}` : ''; }).join('')}</div>`;
+  h += `<div class="pm-card"><h4>📓 الدفاتر</h4>${Object.entries(c.nb).sort((a, b) => String(a[1].title).localeCompare(b[1].title, 'ar')).map(([id, n]) => row('nb', id, n.title, n.pages ? n.pages + ' صفحة' : 'دفتر')).join('') || '<span style="color:#94a3b8;font-size:13px">لا توجد دفاتر</span>'}</div>`;
+  h += `<div class="pm-card"><h4>📔 الكراسات</h4>${Object.entries(c.wb).sort((a, b) => String((a[1].folderName || '') + a[1].title).localeCompare((b[1].folderName || '') + b[1].title, 'ar')).map(([id, w]) => row('wb', id, w.title, w.folderName || 'كراسة')).join('') || '<span style="color:#94a3b8;font-size:13px">لا توجد كراسات</span>'}</div>`;
+  body.innerHTML = h;
+}
+function pmBulk(dir) {
+  const amt = +toEnglishDigits((document.getElementById('pmBulk') || {}).value || '').replace(/\D/g, '') || 0;
+  if (dir !== 0 && !amt) return alert('اكتب المبلغ أولاً');
+  document.querySelectorAll('#pmPrBody input[data-k]').forEach(i => { if (dir === 0) { i.value = ''; return; } const lib = pmLibPrice(i.dataset.k, i.dataset.id); const v = lib + dir * amt; i.value = v > 0 ? v : ''; });
+}
+async function pmSavePrices() {
+  const pid = PM.open, p = PM.list[pid]; if (!p) return;
+  const prices = { pkg: {}, subj: {}, nb: {}, wb: {} };
+  document.querySelectorAll('#pmPrBody input[data-k]').forEach(i => { const v = +toEnglishDigits(i.value).replace(/\D/g, '') || 0; if (v > 0) prices[i.dataset.k][i.dataset.id] = v; });
+  const deliveryFee = +toEnglishDigits(document.getElementById('pmDel').value).replace(/\D/g, '') || 0;
+  const b = document.getElementById('pmPs'); b.disabled = true;
+  try { await db.collection('promoters').doc(pid).update({ prices, deliveryFee, pricesUpdatedAt: Date.now() }); pmMsg('pmPm', '✅ حُفظت الأسعار — ظهرت عند المروّج الآن', true); }
+  catch (e) { console.error(e); pmMsg('pmPm', 'تعذر الحفظ: ' + (e.message || '')); }
+  b.disabled = false;
+}
+
+// ── الحساب ──
+function pmAccHtml(p) {
+  return `<div class="pm-card pm-f"><h4>${pmI('user')} بيانات المروّج</h4>
+    <label>الاسم</label><input id="pmEn" value="${pmEsc(p.name)}"><label>رقم الهاتف</label><input id="pmEp" dir="ltr" inputmode="tel" value="${pmEsc(p.phone)}">
+    <div class="pm-sw" style="margin-top:8px"><span style="font-weight:700;font-size:14px">الحساب مفعّل</span><button id="pmAct" class="pm-tg ${p.active === false ? '' : 'on'}" onclick="this.classList.toggle('on')" aria-label="تفعيل"></button></div>
+    <div id="pmEm" class="pm-msg"></div><button class="pm-b navy" style="width:100%;margin-top:8px" onclick="pmSaveAcc()">${pmI('check')} حفظ</button></div>
+    <div class="pm-card"><h4>${pmI('key')} الدخول</h4><div style="font-size:14px;margin-bottom:4px">اسم المستخدم: <b dir="ltr">${pmEsc(p.username)}</b></div><div style="font-size:14px;margin-bottom:10px">كلمة المرور: <b dir="ltr">${pmEsc(p.pw || '—')}</b></div>
+      <div class="pm-btns" style="margin-top:0"><button class="pm-b line sm" onclick="pmCredSheet(PM.list['${p.id}'],null)">${pmI('share', 16)} إرسال بيانات الدخول</button><button class="pm-b line sm" onclick="pmResetSheet('${p.id}')">${pmI('key', 16)} دخول جديد</button></div>
+      <div style="font-size:12px;color:#64748b;margin-top:8px">«دخول جديد» إذا نسي كلمة المرور: تنشئ له يوزر وباسورد جديدين، والقديم يتوقف فوراً. طلباته وأرباحه تبقى كما هي.</div></div>
+    <button class="pm-b red" style="width:100%" onclick="pmDelete('${p.id}')">${pmI('trash')} حذف المروّج</button>`;
+}
+async function pmSaveAcc() {
+  const pid = PM.open, name = document.getElementById('pmEn').value.trim(), phone = pmPhone(document.getElementById('pmEp').value), active = document.getElementById('pmAct').classList.contains('on');
+  if (!name) return pmMsg('pmEm', 'اكتب الاسم'); if (!/^07\d{9}$/.test(phone)) return pmMsg('pmEm', 'رقم الهاتف غير صحيح');
+  try { await db.collection('promoters').doc(pid).update({ name, phone, active }); pmMsg('pmEm', active ? '✅ حُفظ' : '✅ حُفظ — الحساب موقوف الآن', true); } catch (e) { pmMsg('pmEm', 'تعذر الحفظ: ' + (e.message || '')); }
+}
+function pmResetSheet(pid) {
+  const p = PM.list[pid];
+  pmSheet(`${pmHead('دخول جديد — ' + pmEsc(p.name))}<div class="pm-card pm-f"><label>اسم المستخدم الجديد</label><input id="pmRu" dir="ltr" value="${pmEsc(p.username)}${Math.floor(Math.random() * 90 + 10)}" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9._-]/g,'')">
+    <label>كلمة المرور الجديدة</label><input id="pmRw" dir="ltr" value="${pmGenPw()}"><div id="pmRm" class="pm-msg"></div>
+    <button class="pm-b navy" id="pmRb" style="width:100%;margin-top:12px" onclick="pmReset('${pid}')">${pmI('check')} إنشاء الدخول الجديد</button>
+    <button class="pm-b line" style="width:100%;margin-top:8px" onclick="pmOpen('${pid}','acc')">رجوع</button></div>`); PM.open = null;
+}
+async function pmReset(pid) {
+  const u = document.getElementById('pmRu').value.trim(), pw = document.getElementById('pmRw').value.trim();
+  if (!/^[a-z0-9._-]{3,30}$/.test(u)) return pmMsg('pmRm', 'اسم المستخدم غير صالح'); if (pw.length < 6) return pmMsg('pmRm', 'كلمة المرور 6 أحرف على الأقل');
+  if (Object.values(PM.list).some(p => p.username === u && p.id !== pid)) return pmMsg('pmRm', 'اسم المستخدم مستخدم لمروّج آخر');
+  const b = document.getElementById('pmRb'); b.disabled = true;
+  try {
+    const sa = getSecondaryAuth(); const cr = await sa.createUserWithEmailAndPassword(u + '@' + PM_DOMAIN, pw); await sa.signOut().catch(() => { });
+    await db.collection('promoters').doc(pid).update({ uid: cr.user.uid, username: u, pw, loginResetAt: Date.now() });
+    pmCredSheet({ ...PM.list[pid], id: pid, username: u }, pw, false);
+  } catch (e) { b.disabled = false; pmMsg('pmRm', e.code === 'auth/email-already-in-use' ? 'اسم المستخدم محجوز — غيّره' : 'تعذر: ' + (e.message || '')); }
+}
+async function pmDelete(pid) {
+  const p = PM.list[pid], t = pmTotals(pid);
+  if (!confirm(`حذف المروّج ${p.name}؟\nلن يستطيع الدخول بعد الآن. طلباته السابقة تبقى في المكتبة.${t.owed ? `\n⚠️ له مبلغ مستحق ${pmFmt(t.owed)} د.ع لم يُحاسب بعد` : ''}`)) return;
+  try { await db.collection('promoters').doc(pid).delete(); pmCloseSheet(); } catch (e) { alert('تعذر الحذف: ' + (e.message || '')); }
 }
 
 let extOrdersListUnsubscribe = null;
@@ -8720,7 +9023,8 @@ function renderOrderCard(id, o, unreadCount, mode) {
     : `<button class="small-btn" style="background:#25d366;color:#fff;" onclick="khWaVerify('${id}','${o.phone||''}')">✅ تأكيد واتساب</button>`;
   const khStoreName = o.fulfillmentTeacherName || ((o.items || []).find(it => it.teacherName) || {}).teacherName || '';
   const khStoreLabel = khStoreName ? `<div style="font-size:13px;font-weight:900;color:#b8862a;margin:0 0 6px;">🏪 متجر ${khStoreName}${o.fulfillment === 'teacher' ? ' — يوصّله الأستاذ' : ''}</div>` : '';
-  return `<div class="admin-list-item" style="flex-direction:column;align-items:stretch;${cardStyle}">${khStoreLabel}
+  const pmTag = o.source === 'promoter' ? `<div style="font-size:13px;font-weight:900;color:#0b1a33;background:#fbf5e6;border:1px solid #e7c87a;border-radius:10px;padding:5px 10px;margin:0 0 6px;">🎯 مروّج: ${o.promoterName || ''}${o.promoterApp ? ' — من برنامج طلبات الكوثر' : ''}<span style="display:block;font-weight:700;font-size:12px;color:#0f9d6e;">ربح المروّج ${(+o.promoterShareAmount || 0).toLocaleString('en-US')} د.ع${o.libraryTotal ? ` · سعر المكتبة مع التوصيل ${(+o.libraryTotal).toLocaleString('en-US')}` : ''}</span></div>` : '';
+  return `<div class="admin-list-item" style="flex-direction:column;align-items:stretch;${cardStyle}">${khStoreLabel}${pmTag}
       <div style="margin-bottom:6px;${textColor}">
         ${isNew ? '<span style="background:#dc2626;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">🆕 جديد</span> ' : ''}
         ${o.customerId ? `<span style="background:#0e6fa8;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">🪪 رقم الزبون: ${o.customerId}</span> ` : ''}
@@ -8731,6 +9035,7 @@ function renderOrderCard(id, o, unreadCount, mode) {
         <b style="text-decoration:underline;cursor:pointer;color:#0e6fa8;" onclick="openCustomerProfile('${o.phone}')">${o.studentName}</b> — ${o.phone}${o.altPhone ? ' / '+o.altPhone : ''}<br>
         ${o.waPhone && o.waPhone !== o.phone ? `<span style="color:#15803d;font-weight:bold;">📲 رقم الواتساب الحقيقي: ${o.waPhone}</span><br>` : ''}
         <span style="color:${o.status==='cancelled'?'#d1d5db':'#888'};">${o.province} - ${o.district}</span><br>
+        ${o.notes ? `<span style="color:#7a5a17;font-weight:bold;">📝 ${o.notes}</span><br>` : ''}
         ${itemsText}<br>
         <span style="color:#8a90a3;font-size:12px;">${fulfillmentLabel}</span><br>
         مواد: ${o.subtotal||o.totalPrice} د.ع + توصيل: ${o.deliveryFee||0} د.ع = <b style="color:#b8903c;">${o.totalPrice} د.ع</b><br>

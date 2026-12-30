@@ -7150,7 +7150,7 @@ function pressDecorate() {
     .sort((a, b) => (b.o.libAt || b.o.processingAt || 0) - (a.o.libAt || a.o.processingAt || 0));
   if (!mine.length) return;
   const only = list.children.length === 1 && list.firstElementChild && list.firstElementChild.tagName === 'P';
-  const html = `<div style="margin-bottom:16px;"><p style="font-weight:bold;color:#5b21b6;background:#ede9fe;border-radius:8px;padding:8px 12px;margin-bottom:8px;">📋 طلبات برنامج الموظفين (${mine.length}) — لا تُحسب في إحصائيات المكتبة</p>${mine.map(r => pressCard(r, currentOrdersTab)).join('')}</div>`;
+  const html = `<div style="margin-bottom:16px;"><p style="font-weight:bold;color:#5b21b6;background:#ede9fe;border-radius:8px;padding:8px 12px;margin-bottom:8px;">📋 طلبات برنامج الموظفين (${mine.length}) — لا تُحسب في إحصائيات المكتبة <small style="opacity:.6;font-weight:normal">· إصدار 14</small></p>${mine.map(r => pressCard(r, currentOrdersTab)).join('')}</div>`;
   if (only) list.innerHTML = html; else list.insertAdjacentHTML('afterbegin', html);
 }
 

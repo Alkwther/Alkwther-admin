@@ -7039,9 +7039,11 @@ function pressCard(r, tab) {
        <button class="small-btn" style="background:#b91c1c;color:#fff;" onclick="pressSet('${id}','cancelled')">❌ تم إلغاء الطلب</button>${prob}`
     : tab === 'processing' ? prob
     : empCx ? '' : (tab === 'arrived' || tab === 'cancelled') ? `<button class="small-btn" onclick="pressSet('${id}',null)">↩ إرجاع إلى قيد التوصيل</button>` : '';
+  const man = empCx ? '' : `<button class="small-btn" style="background:#1e3a8a;color:#fff;" onclick="pressManual('${id}')">🚚 تحديث الحالة يدوياً</button>`;
+  const DCO = { modon: 'مدن', waseet: 'الوسيط', manual: 'يدوي' };
   return `<div class="card" style="border-inline-start:5px solid #7c3aed;margin-bottom:10px;">
     <div style="display:inline-block;background:#ede9fe;color:#5b21b6;font-weight:bold;border-radius:8px;padding:4px 10px;font-size:13px;margin-bottom:8px;">📋 من برنامج الموظفين${o.enteredBy ? ' — أدخله: ' + pressEsc(o.enteredBy) : ''}${o.pressCode ? ' · رقم الطلب ' + pressEsc(o.pressCode) : ''}</div>
-    ${o.modonStatus ? `<div style="background:#f1f5f9;color:#1d4ed8;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">🚚 مدن: ${pressEsc(o.modonStatus)}${o.modonId ? ' <small>— رقم مدن ' + pressEsc(o.modonId) + '</small>' : ''}</div>` : ''}
+    ${o.deliveryCo && o.deliveryCo !== 'modon' ? `<div style="background:#ecfdf5;color:#065f46;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">🚚 شركة التوصيل: ${DCO[o.deliveryCo] || pressEsc(o.deliveryCo)} — الحالة تُحدَّث يدوياً</div>` : o.modonStatus ? `<div style="background:#f1f5f9;color:#1d4ed8;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">🚚 مدن: ${pressEsc(o.modonStatus)}${o.modonId ? ' <small>— رقم مدن ' + pressEsc(o.modonId) + '</small>' : ''}</div>` : ''}
     ${o.libProblem ? `<div style="background:#fee2e2;color:#991b1b;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">⚠️ مشكلة: ${pressEsc(o.libProblem)}${o.libProblemBy ? ' <small>— ' + pressEsc(o.libProblemBy) + '</small>' : ''}</div>` : ''}
     ${empCx ? `<div style="background:#f3f4f6;color:#374151;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">❌ ${o.returned ? 'راجع — سجّله برنامج الموظفين' : 'أُلغي من برنامج الموظفين قبل الإرسال'}</div>` : ''}
     ${o.libStatus === 'postponed' && o.postponedTo ? `<div style="background:#fef3c7;color:#92400e;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-weight:bold;">⏸️ مؤجل إلى ${day(o.postponedTo)}</div>` : ''}
@@ -7051,7 +7053,7 @@ function pressCard(r, tab) {
     <p style="margin:0 0 4px;">📦 ${(o.items || []).map(pressEsc).join('<br>📦 ')}</p>
     <p style="margin:0 0 4px;font-weight:bold;color:#b8903c;">💰 ${(Number(o.totalPrice)||0).toLocaleString('en-US')} د.ع</p>
     <p style="margin:0 0 8px;color:#8a90a3;font-size:13px;">${o.deliveringThresholdAt ? '🚚 موعد التوصيل: ' + day(o.deliveringThresholdAt) : ''}${o.libBy && o.libStatus ? ' · آخر تغيير: ' + pressEsc(o.libBy) : ''}${o.addedBy ? ' · أضافه: ' + pressEsc(o.addedBy) : ''}</p>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;">${acts}<button class="small-btn" onclick="pressCopyLink('${id}')">🔗 رابط التتبع</button></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">${acts}${man}<button class="small-btn" onclick="pressCopyLink('${id}')">🔗 رابط التتبع</button></div>
   </div>`;
 }
 function pressStaffName() { const u = auth.currentUser; return u && u.email ? (u.email.startsWith('owner@') ? 'المدير' : u.email.split('@')[0]) : ''; }
@@ -7063,6 +7065,36 @@ async function pressSet(id, st, extra) {
   if (st && st !== 'postponed') patch.postponedTo = del;
   try { await db.collection('pressOrders').doc(id).update(patch); }
   catch (e) { console.error(e); alert('تعذّر الحفظ: ' + (e.code === 'permission-denied' ? 'لا توجد صلاحية — تأكد من قواعد pressOrders' : (e.message || ''))); }
+}
+/* تحديث يدوي للحالة + شركة التوصيل (الوسيط/يدوي/مدن). الحالة اليدوية لا تكتب فوقها مزامنة مدن */
+function pressManual(id) {
+  const r = pressRows.find(x => x.id === id); if (!r) return; const o = r.o;
+  const old = document.getElementById('kwPM'); if (old) old.remove();
+  const box = document.createElement('div'); box.id = 'kwPM';
+  box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center';
+  const co = o.deliveryCo || (o.modonId ? 'modon' : 'waseet');
+  const btn = (k, t, c) => `<button data-st="${k}" style="display:block;width:100%;margin:6px 0;padding:13px;border-radius:12px;border:0;font:inherit;font-weight:700;font-size:16px;background:${c};color:#fff">${t}</button>`;
+  box.innerHTML = `<div style="background:#fff;color:#14213D;width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:16px;direction:rtl;text-align:right;font-family:inherit">
+    <b style="font-size:17px">🚚 تحديث الحالة يدوياً</b><div style="color:#64748b;margin:4px 0 10px">${pressEsc(o.studentName)} · رقم الطلب ${pressEsc(o.pressCode || '')}</div>
+    <label style="font-weight:700">شركة التوصيل</label>
+    <select id="kwPMco" style="width:100%;padding:11px;border-radius:10px;border:1px solid #cbd5e1;margin:4px 0 10px;font:inherit;font-size:16px">
+      <option value="waseet" ${co === 'waseet' ? 'selected' : ''}>الوسيط</option><option value="manual" ${co === 'manual' ? 'selected' : ''}>يدوي / مندوب</option><option value="modon" ${co === 'modon' ? 'selected' : ''}>مدن (تحديث تلقائي)</option></select>
+    ${btn('delivering', '🚚 قيد التوصيل', '#2563eb')}${btn('completed', '✅ تم التوصيل', '#16a34a')}${btn('returned', '↩️ راجع', '#d97706')}${btn('cancelled', '❌ تم إلغاء الطلب', '#b91c1c')}
+    <button data-st="" style="display:block;width:100%;margin:8px 0 0;padding:12px;border-radius:12px;border:1px solid #cbd5e1;background:#fff;font:inherit;font-size:15px">إغلاق</button></div>`;
+  box.onclick = async e => {
+    const b = e.target.closest('button'); if (e.target === box || (b && !b.dataset.st)) return box.remove(); if (!b) return;
+    const st = b.dataset.st, dco = box.querySelector('#kwPMco').value, del = firebase.firestore.FieldValue.delete(), now = Date.now();
+    const lbl = { delivering: 'قيد التوصيل', completed: 'تم التوصيل', returned: 'راجع', cancelled: 'تم إلغاء الطلب' }[st];
+    if (!confirm('تأكيد: ' + lbl + ' — شركة التوصيل: ' + box.querySelector('#kwPMco').selectedOptions[0].text + '؟')) return;
+    const p = { deliveryCo: dco, statusManual: dco !== 'modon', libAt: now, libBy: pressStaffName(), postponedTo: del };
+    if (st === 'delivering') { p.libStatus = del; p.deliveringThresholdAt = Math.min(+o.deliveringThresholdAt || now, now); }
+    else if (st === 'completed') p.libStatus = 'completed';
+    else { p.libStatus = 'cancelled'; p.libCancelKind = st; }
+    if (dco !== 'modon') { p.modonStatus = del; p.modonState = del; }
+    try { await db.collection('pressOrders').doc(id).update(p); box.remove(); }
+    catch (err) { console.error(err); alert('تعذّر الحفظ: ' + (err.message || '')); }
+  };
+  document.body.appendChild(box);
 }
 async function pressProblem(id) {
   const t = prompt('اكتب المشكلة (تظهر للزبون في رابط التتبع وللموظفين):');

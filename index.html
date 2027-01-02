@@ -7128,8 +7128,11 @@ function pressPostpone(id) {
   pressSet(id, 'postponed', { postponedTo: d.getTime() });
 }
 function pressCopyLink(id) {
-  const url = 'https://alkwther.github.io/Manast-Alkwther/#p=' + id;
-  if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => alert('نُسخ رابط التتبع'), () => prompt('انسخ الرابط:', url)); else prompt('انسخ الرابط:', url);
+  const row = (pressRows || []).find(r => r.id === id);
+  const o = row ? row.o : {};
+  const addr = [o.province, o.district, o.landmark].filter(Boolean).join(' — ') || o.address || '';
+  kwCopyText(kwTrackMsg({ name: o.studentName, code: o.pressCode, items: o.items || [], price: o.totalPrice, addr, phone: o.studentPhone, phone2: o.altPhone, url: KW_TRACK + 'p=' + id }),
+    'تم نسخ رسالة الطلب مع رابط التتبع ✅');
 }
 function pressDecorate() {
   const list = document.getElementById('ordersAdminList');
@@ -9533,9 +9536,32 @@ document.getElementById('instrTeacherTab').onclick = () => {
   document.getElementById('instrStudentTab').style.background = '';
   document.getElementById('instrStudentTab').style.color = '';
 };
+function kwTrackMsg(d){const cl=v=>String(v==null?'':v).replace(/[*_~]/g,'').trim();const it=(d.items||[]).map(cl).filter(Boolean);
+  const L=['🌟 *مطبعة الكوثر* 🌟','',`مرحباً *${cl(d.name)||'عزيزنا'}* 👋`,'تم تثبيت طلبك بنجاح ✅',''];
+  if(d.code)L.push(`🔢 *رقم الطلب:* ${cl(d.code)}`);
+  if(it.length===1)L.push(`📦 *الطلب:* ${it[0]}`);else if(it.length){L.push('📦 *الطلب:*');it.forEach(x=>L.push('  • '+x))}
+  if(+d.price)L.push(`💰 *السعر الكلي:* ${Number(d.price).toLocaleString('en-US')} د.ع`);
+  if(cl(d.addr))L.push(`📍 *العنوان:* ${cl(d.addr)}`);
+  if(cl(d.phone))L.push(`📞 *الهاتف:* ${cl(d.phone)}`);
+  if(cl(d.phone2))L.push(`📞 *هاتف آخر:* ${cl(d.phone2)}`);
+  if(d.url)L.push('','━━━━━━━━━━━━━━','👇 *اضغط على الرابط لمعرفة حالة طلبك*',d.url);
+  L.push('','شكراً لثقتكم بمطبعة الكوثر 💛');return L.join('\n')}
+function kwCopyText(t, okMsg) {
+  const fb = () => { const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;top:0;opacity:0'; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); ok ? alert(okMsg) : prompt('انسخ الرسالة:', t); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(() => alert(okMsg), fb); else fb();
+}
+const KW_TRACK = 'https://alkwther.github.io/Manast-Alkwther/track.html#';
 function copyOrderLink(id) {
-  const link = window.location.origin + window.location.pathname + '#o=' + id;
-  navigator.clipboard.writeText(link).then(() => alert('تم نسخ رابط الطلب ✅ — أرسله للزبون وبيشوف طلبه مباشرة')).catch(() => alert('تعذّر النسخ'));
+  const row = ((ordersAdminCache && ordersAdminCache.allRows) || []).find(r => r.id === id);
+  const o = row ? row.o : {};
+  const items = (o.items || []).map(it => {
+    const st = it.stage ? (STAGE_LABELS_AR[it.stage] || it.stage) : '';
+    return `${it.qty || 1} ${it.title || ''}${st ? ' — ' + st : ''}${it.grade ? ' — ' + it.grade : ''}`;
+  });
+  const addr = [o.province, o.district, o.landmark].filter(Boolean).join(' — ');
+  kwCopyText(kwTrackMsg({ name: o.studentName, code: o.pressCode, items, price: o.totalPrice, addr, phone: o.phone, phone2: o.altPhone, url: KW_TRACK + 'o=' + id }),
+    'تم نسخ رسالة الطلب مع رابط التتبع ✅ — الصقها للزبون في الواتساب');
 }
 
 // ===== تأكيد الطلب على واتساب (من الإدارة) =====
@@ -9622,7 +9648,7 @@ function renderOrderCard(id, o, unreadCount, mode) {
        <button class="small-btn" onclick="setOrderStatus('${id}','cancelled')" style="background:#000;color:#fff;">❌ إلغاء الطلب</button>
        <button class="small-btn" onclick="deleteOrder('${id}')">🗑️ حذف الطلب</button>`;
   }
-  actionsHtml += `<button class="small-btn" onclick="copyOrderLink('${id}')">🔗 نسخ رابط الطلب</button>`;
+  actionsHtml += `<button class="small-btn" onclick="copyOrderLink('${id}')">🔗 نسخ الطلب ورابط التتبع</button>`;
   if (o.status === 'completed') actionsHtml += `<button class="small-btn" style="background:#0e6fa8;color:#fff;" onclick="khRevertToDelivering('${id}')">↩️ إرجاع إلى قيد التوصيل</button>`;
   actionsHtml += o.waVerified
     ? `<button class="small-btn" onclick="khWaUnverify('${id}')">↩️ إلغاء تأكيد الواتساب</button>`
@@ -10800,7 +10826,7 @@ function renderTeacherOrderCard(id, o, useOwnStatus) {
     if (['new','processing','delivering'].includes(effectiveTab)) {
       actionsHtml += `<button class="small-btn" onclick="teacherCancelOrder('${id}')" style="background:#fef2f2;color:#dc2626;">❌ إلغاء الطلب</button>`;
     }
-    actionsHtml += `<button class="small-btn" onclick="copyOrderLink('${id}')">🔗 نسخ رابط الطلب</button>`;
+    actionsHtml += `<button class="small-btn" onclick="copyOrderLink('${id}')">🔗 نسخ الطلب ورابط التتبع</button>`;
   }
   const statusBadge = useOwnStatus ? `<span style="background:#eef1f8;color:#10203f;border-radius:8px;padding:2px 8px;font-size:11px;font-weight:bold;">${ORDER_STATUS_LABELS[o.status]||o.status}</span>` : '';
   const deliveryLabel = isSelfDelivery ? '🚚 التوصيل: أنت (توصيلك الخاص)' : '📦 التوصيل: المكتبة';
